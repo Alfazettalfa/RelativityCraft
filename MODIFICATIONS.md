@@ -1,10 +1,11 @@
 # What RelativityCraft changed in Falcon
 
-RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Falcon) by itarqos5, forked at commit `7df41e7`. Both are under the Apache License 2.0 (see [LICENSE](LICENSE)). As its section 4(b) asks, this says which files were changed; the history of this repository says how.
+RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Falcon) by itarqos5, forked at commit `ac46993`. Both are under the Apache License 2.0 (see [LICENSE](LICENSE)). As its section 4(b) asks, this says which files were changed; the history of this repository says how.
 
 * **Special relativity** with a slow speed of light: see [docs/RELATIVITY.md](docs/RELATIVITY.md).
 * **A crash when a world opens** (about one start in a hundred) on builds made with MinGW: a thread that ended before it was detached could give its record back to the thread library twice. See `include/falcon/util/threads.hpp`.
 * **Memory corruption** by thread-local objects with destructors on the same builds: they are pointers now.
+* **Chunks and edited sections that were drawn late or never**: a parked worker thread could swallow the wake-up of a job. See `include/falcon/util/priority_pool.hpp`.
 * Recordings (`--record`) never open an error window, and scripted worlds can have game rules and timed edits.
 
 ## New files

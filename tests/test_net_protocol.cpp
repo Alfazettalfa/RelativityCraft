@@ -1,4 +1,9 @@
 // The multiplayer protocol's data: the byte reader and writer and the item stacks as the network writes them (no game data is needed).
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX  // keep std::max/std::min usable when a Windows header is pulled in below
+#endif
+#endif
 #include "test_net_vectors.hpp"
 
 #include "falcon/game/overlays.hpp"
@@ -1552,6 +1557,74 @@ void test_server_world_state() {
         client.injectPlayPacket(118, w.data, h);
         CHECK(sound.calls == 1);
     }
+    {   // sound_entity (118) targeting the local player resolves the player's own position via h.self
+        h.self = [] { return MoveState{12.5, 64.0, -8.25, 0.0f, 0.0f, true, false}; };
+        Writer w;
+        w.varint(1);
+        w.varint(7);  // players
+        w.varint(7);  // selfEntity_ from join_game(7, ...)
+        w.f32(1.0f);
+        w.f32(0.95f);
+        w.i64(0);
+        client.injectPlayPacket(118, w.data, h);
+        CHECK(sound.calls == 2);
+        CHECK(sound.name == "entity.player.hurt");
+        CHECK(sound.x == 12.5 && sound.y == 64.0 && sound.z == -8.25);
+    }
+    {   // hurt_animation (43) and damage_event (25) targeting the local player deliver yaw and damage effects
+        float hurtYaw = -1.0f;
+        int hurtCalls = 0;
+        std::string damageEffects;
+        int damageCalls = 0;
+        h.selfHurt = [&](float yaw) {
+            hurtYaw = yaw;
+            ++hurtCalls;
+        };
+        h.selfDamage = [&](const std::string& damageKind) {
+            damageEffects = damageKind;
+            ++damageCalls;
+        };
+        client.setDamageTypeEffects({"hurt", "burning", "drowning"});
+        Writer ha;
+        ha.varint(7);
+        ha.f32(135.0f);
+        client.injectPlayPacket(43, ha.data, h);
+        CHECK(hurtCalls == 1 && std::abs(hurtYaw - 135.0f) < 1.0E-6f);
+
+        Writer de;
+        de.varint(7);
+        de.varint(1);  // burning
+        de.varint(0);
+        de.varint(0);
+        de.boolean(false);
+        client.injectPlayPacket(25, de.data, h);
+        CHECK(damageCalls == 1 && damageEffects == "burning");
+
+        // Another entity's packets do not trigger self callbacks
+        Writer otherHa;
+        otherHa.varint(42);
+        otherHa.f32(45.0f);
+        client.injectPlayPacket(43, otherHa.data, h);
+        Writer otherDe;
+        otherDe.varint(42);
+        otherDe.varint(2);
+        otherDe.varint(0);
+        otherDe.varint(0);
+        otherDe.boolean(false);
+        client.injectPlayPacket(25, otherDe.data, h);
+        CHECK(hurtCalls == 1 && damageCalls == 1);
+    }
+
+    // set_chunk_cache_center (96): tracks the chunk coordinates the server centres its chunk window on, and resets on a new login.
+    {
+        Writer w;
+        w.varint(64);
+        w.varint(-3);
+        client.injectPlayPacket(96, w.data, h);
+        CHECK(client.chunkCenter().x == 64 && client.chunkCenter().z == -3);
+        client.injectPlayPacket(50, join_game(7, "minecraft:overworld"), h);
+        CHECK(client.chunkCenter().x == 0 && client.chunkCenter().z == 0);
+    }
 
     // command_suggestions (15): the number of the question, the range in the command text, and the suggestions (each with an optional tooltip).
     {
@@ -1586,6 +1659,86 @@ void test_server_world_state() {
     }
 }
 
+void test_nbt_text_components() {
+    auto nbtStr = [](std::string s) {
+        NbtTag t;
+        t.type = NbtTag::Type::String;
+        t.text = std::move(s);
+        return t;
+    };
+    auto nbtByte = [](int v) {
+        NbtTag t;
+        t.type = NbtTag::Type::Byte;
+        t.integer = v;
+        return t;
+    };
+    auto nbtList = [](std::vector<NbtTag> items) {
+        NbtTag t;
+        t.type = NbtTag::Type::List;
+        t.items = std::move(items);
+        return t;
+    };
+    auto nbtComp = [](std::vector<std::pair<std::string, NbtTag>> fields) {
+        NbtTag t;
+        t.type = NbtTag::Type::Compound;
+        t.fields = std::move(fields);
+        return t;
+    };
+
+    // Legacy § codes and Bungee/Spigot §x§R§R§G§G§B§B hex inside NBT text are parsed without stripping literal <tags>.
+    {
+        const NbtTag tag = nbtStr("\xC2\xA7" "a\xC2\xA7" "lHeader \xC2\xA7" "x\xC2\xA7" "1\xC2\xA7" "2\xC2\xA7" "a\xC2\xA7" "b\xC2\xA7" "e\xC2\xA7" "f<red>");
+        const StyledText styled = componentToStyled(tag);
+        CHECK(styled.size() == 2);
+        if (styled.size() == 2) {
+            CHECK(styled[0].hasColor && styled[0].rgb == 0x55FF55 && styled[0].bold && styled[0].text == "Header ");
+            CHECK(styled[1].hasColor && styled[1].rgb == 0x12ABEF && !styled[1].bold && styled[1].text == "<red>");
+        }
+    }
+    // Heterogeneous NBT list wrappers ({ "": "..." }) inside extra are preserved.
+    {
+        const NbtTag comp = nbtComp({
+            {"text", nbtStr("Hi ")},
+            {"color", nbtStr("gold")},
+            {"extra", nbtList({
+                          nbtComp({{"", nbtStr("<Steve>")}}),
+                          nbtComp({{"text", nbtStr("!")}, {"color", nbtStr("#336699")}, {"italic", nbtByte(1)}}),
+                      })},
+        });
+        const StyledText styled = componentToStyled(comp);
+        CHECK(plainText(styled) == "Hi <Steve>!");
+        CHECK(styled.size() == 2);
+        if (styled.size() == 2) {
+            CHECK(styled[0].rgb == 0xFFAA00 && styled[0].text == "Hi <Steve>");
+            CHECK(styled[1].rgb == 0x336699 && styled[1].italic && styled[1].text == "!");
+        }
+    }
+    // Translated components preserve styled `with` arguments and inherit parent colour on plain args.
+    {
+        setComponentTranslator([](const std::string& key) {
+            if (key == "chat.type.text") return std::string("<%s> %s");
+            return key;
+        });
+        const NbtTag comp = nbtComp({
+            {"translate", nbtStr("chat.type.text")},
+            {"color", nbtStr("gray")},
+            {"with", nbtList({
+                         nbtComp({{"text", nbtStr("Alex")}, {"color", nbtStr("#ff8800")}, {"bold", nbtByte(1)}}),
+                         nbtStr("hello"),
+                     })},
+        });
+        const StyledText styled = componentToStyled(comp);
+        CHECK(plainText(styled) == "<Alex> hello");
+        CHECK(styled.size() == 3);
+        if (styled.size() == 3) {
+            CHECK(styled[0].rgb == 0xAAAAAA && styled[0].text == "<");
+            CHECK(styled[1].rgb == 0xFF8800 && styled[1].bold && styled[1].text == "Alex");
+            CHECK(styled[2].rgb == 0xAAAAAA && !styled[2].bold && styled[2].text == "> hello");
+        }
+        setComponentTranslator({});
+    }
+}
+
 int main() {
     test_varints();
     test_reader_runs_out();
@@ -1611,6 +1764,7 @@ int main() {
     test_teleport_resolution();
     test_explode_knockback();
     test_server_world_state();
+    test_nbt_text_components();
 #ifdef _WIN32
     test_encrypted_connection();
 #endif

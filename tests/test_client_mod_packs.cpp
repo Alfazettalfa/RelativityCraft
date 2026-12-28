@@ -127,9 +127,9 @@ void test_mod_pack_validation() {
         limits.maxFiles = 4;
         const falcon::ModPackCheck many = falcon::checkModPackFolder(folder, "big", limits);
         CHECK(!many.ok && many.error.find("files") != std::string::npos);
-        falcon::ModPackLimits small;
-        small.maxBytes = 8;  // (the pack.mcmeta alone is bigger than that)
-        CHECK(!falcon::checkModPackFolder(folder, "big", small).ok);
+        falcon::ModPackLimits tightLimits;
+        tightLimits.maxBytes = 8;  // (the pack.mcmeta alone is bigger than that)
+        CHECK(!falcon::checkModPackFolder(folder, "big", tightLimits).ok);
         falcon::ModPackLimits tinyMeta;
         tinyMeta.maxMcmetaBytes = 4;
         const falcon::ModPackCheck meta = falcon::checkModPackFolder(folder, "big", tinyMeta);

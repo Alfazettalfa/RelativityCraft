@@ -610,12 +610,12 @@ void test_chunk_cache() {
     CHECK(restored != nullptr && sameBlocks(*chunk, *restored) && !cache.contains(here) && cache.packedBytes() == 0);
 
     // Over the budget the chunks furthest from the player are forgotten first.
-    ChunkCache small(packed.size() * 3 + packed.size() / 2);
+    ChunkCache budgeted(packed.size() * 3 + packed.size() / 2);
     for (int i = 0; i < 6; ++i) {
-        small.hold({i * 10, 0}, chunk);
-        small.pack({i * 10, 0});
+        budgeted.hold({i * 10, 0}, chunk);
+        budgeted.pack({i * 10, 0});
     }
-    CHECK(small.count() == 6);
-    small.trim({0, 0});
-    CHECK(small.count() == 3 && small.contains({0, 0}) && small.contains({10, 0}) && small.contains({20, 0}) && !small.contains({50, 0}));
+    CHECK(budgeted.count() == 6);
+    budgeted.trim({0, 0});
+    CHECK(budgeted.count() == 3 && budgeted.contains({0, 0}) && budgeted.contains({10, 0}) && budgeted.contains({20, 0}) && !budgeted.contains({50, 0}));
 }

@@ -131,8 +131,23 @@ inline int styledWidth(const GuiGraphics& g, const StyledText& text) {
 
 inline void drawStyled(GuiGraphics& g, const StyledText& text, float x, float y, std::uint32_t defaultRgb, bool shadow, std::uint32_t alpha = 0xFF000000u) {
     for (const TextSpan& span : text) {
-        g.text(span.text, x, y, alpha | (span.hasColor ? span.rgb : defaultRgb), shadow, span.underlined, span.bold);
-        x += static_cast<float>(g.textWidth(span.text, span.bold));
+        const std::uint32_t argb = alpha | (span.hasColor ? span.rgb : defaultRgb);
+        const float pen = span.italic ? 1.8f : 0.0f;
+        if (span.italic) {
+            g.pushPose();
+            g.pose().translate(x + pen, y);
+            g.pose().c += g.pose().a * -0.22f;
+            g.pose().d += g.pose().b * -0.22f;
+            g.text(span.text, 0.0f, 0.0f, argb, shadow, span.underlined, span.bold);
+            g.popPose();
+        } else {
+            g.text(span.text, x, y, argb, shadow, span.underlined, span.bold);
+        }
+        const int width = g.textWidth(span.text, span.bold);
+        if (span.strikethrough) {
+            g.fill(static_cast<int>(x + pen), static_cast<int>(y) + 4, static_cast<int>(x + pen) + width, static_cast<int>(y) + 5, argb);
+        }
+        x += static_cast<float>(width);
     }
 }
 

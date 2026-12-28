@@ -1,7 +1,7 @@
 // Everything the page states as a number lives here, with where it comes from. The measurements are those of
 // docs/vs-vanilla.md (docs/benchmarks/vs-vanilla.json) and docs/performance.md; change them together with those files.
 
-export const VERSION = '1.5.0';
+export const VERSION = '1.5.1';
 export const REPO = 'https://github.com/itarqos5/Falcon';
 export const RELEASE = 'https://github.com/itarqos5/Falcon/releases/latest';
 export const LICENSE = 'Apache 2.0';
@@ -161,6 +161,21 @@ export const shots = [
 ];
 
 export const changelog = [
+  {
+    version: '1.5.1',
+    date: '28 December 2026',
+    summary: 'New players can open worlds again, mounts and the recipe book work properly, far more of the game, and a 32-bit launcher for Windows 2000.',
+    items: [
+      'Fixed: on a PC that had never run Falcon, worlds and servers would not open (“could not open the world”).',
+      'Fixed: placed chests were invisible, and heads, shields, decorated pots, conduits and heavy cores had wrong or missing item pictures.',
+      'Horses can be tamed and ridden on servers, mounts have their own inventory, and the recipe book works like the game’s.',
+      'Many more mobs, spawned by biome, with riding, leads, mob behaviour, item and block mechanics and redstone.',
+      'Commands and data packs: /execute, /data, functions, scoreboards, teams, boss bars, and data-pack terrain and features.',
+      'Shader packs have their own settings screen and shade the far terrain; lamps and lava light the LODs at night.',
+      'A 32-bit launcher for Windows 2000 (new and lightly tested), and the launcher now starts on Windows XP x64 and Windows 7.',
+      'The launcher opens its window right away, has a redesigned native interface and can sign in through your browser.',
+    ],
+  },
   {
     version: '1.5.0',
     date: '26 December 2026',

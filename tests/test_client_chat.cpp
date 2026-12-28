@@ -145,6 +145,18 @@ void test_chat() {
         CHECK(lines[0][1].obfuscated && lines[0][1].text.text == "secret");
     }
 
+    // StyledText messages preserve exact 24-bit RGB colours and literal angle brackets without re-parsing formatting tags.
+    chat.clear();
+    chat.addMessage(falcon::StyledText{falcon::TextSpan{"<red>", 0x12ABEF, true, true, false, false, false},
+                                       falcon::TextSpan{" world", 0xFFFFFF, true}},
+                    measure, options);
+    lines = chat.lines();
+    CHECK(lines.size() == 1 && lines[0].size() == 2);
+    if (lines.size() == 1 && lines[0].size() == 2) {
+        CHECK(lines[0][0].text.rgb == 0x12ABEF && lines[0][0].text.bold && lines[0][0].text.text == "<red>");
+        CHECK(lines[0][1].text.rgb == 0xFFFFFF && lines[0][1].text.text == " world");
+    }
+
     // The sent history: newest last, no repeat of the line just sent, and 100 entries at most.
     chat.clear();
     CHECK(chat.history().empty());

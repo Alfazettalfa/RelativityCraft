@@ -958,6 +958,60 @@ void test_local_containers() {
         chest.clicked(1, 0, ClickType::Pickup);
         CHECK(storage.item(1).count == 5 && storage.item(0).isEmpty());
     }
+    {  // a menu lets go of a block's containers before they are destroyed: its slots read and write the menu's own copy
+        BlockStorages storages;
+        std::vector<BlockStorages::Pos> removed;
+        storages.beforeRemove = [&](const BlockStorages::Pos& pos, const BlockStorage&) { removed.push_back(pos); };
+        const BlockStorages::Pos pos = {2, 64, -3};
+        BlockStorage& chestStorage = storages.ensure(pos, StorageKind::Chest);
+        chestStorage.items.item(4) = S("stone", 7);
+        CHECK(storages.ensure(pos, StorageKind::Chest).items.item(4).count == 7 && removed.empty());  // (same kind: nothing is replaced)
+        Inventory inv4;
+        MenuPlayer player4;
+        player4.inventory = &inv4;
+        RemoteMenu menu(player4, RemoteMenuKind::Chest, 3, 1, &chestStorage.items);
+        CHECK(menu.boundStorage() == &chestStorage.items);
+        menu.detachStorage();
+        CHECK(menu.boundStorage() != &chestStorage.items && menu.slot(4).getItem().count == 7);
+        menu.slot(4).set(S("dirt", 2));
+        CHECK(chestStorage.items.item(4).count == 7);  // (the menu now owns a copy; the block's storage is untouched)
+        const auto taken = storages.take(pos);
+        CHECK(taken != nullptr && removed.size() == 1 && removed[0] == pos);
+        CHECK(menu.slot(4).getItem().count == 2);  // (still safe after the storage it showed is gone)
+        CHECK(storages.take(pos) == nullptr && removed.size() == 1);  // (nothing there to remove again)
+
+        // Replacing a storage with another kind or slot count notifies the callback; the same shape does not.
+        storages.ensure({5, 5, 5}, StorageKind::Chest).items.item(0) = S("stone", 3);
+        BlockStorage& furnace = storages.ensure({5, 5, 5}, StorageKind::Furnace);
+        CHECK(furnace.kind == StorageKind::Furnace && removed.size() == 2 && removed[1][0] == 5 && removed[1][1] == 5 && removed[1][2] == 5);
+        storages.ensure({5, 5, 5}, StorageKind::Furnace);
+        CHECK(removed.size() == 2);
+        storages.ensure({7, 7, 7}, StorageKind::ModContainer, 9);
+        storages.ensure({7, 7, 7}, StorageKind::ModContainer, 18);
+        CHECK(removed.size() == 3 && storages.find({7, 7, 7})->items.size() == 18);
+        // clear() and fromNbt() notify for everything they throw away.
+        storages.ensure({8, 8, 8}, StorageKind::Chest);
+        storages.clear();
+        CHECK(removed.size() == 6 && storages.size() == 0);
+        storages.ensure({9, 9, 9}, StorageKind::Chest);
+        storages.fromNbt(NbtTag::ofList({}));
+        CHECK(removed.size() == 7 && storages.size() == 0);
+    }
+    {  // a double chest's menu detaches from both halves: its slots read a copied pair and neither block is written
+        Inventory inv5;
+        MenuPlayer player5;
+        player5.inventory = &inv5;
+        BlockStorage one(StorageKind::Chest), two(StorageKind::Chest);
+        one.items.item(2) = S("stone", 4);
+        two.items.item(1) = S("dirt", 6);
+        CompoundContainer both(one.items, two.items);
+        RemoteMenu menu(player5, RemoteMenuKind::Chest, 6, 1, &both);
+        CHECK(both.references(one.items) && both.references(two.items));
+        menu.detachStorage();
+        CHECK(menu.boundStorage() != &both && menu.slot(2).getItem().count == 4 && menu.slot(28).getItem().count == 6);
+        menu.slot(28).set(S("sand", 1));
+        CHECK(two.items.item(1).count == 6);  // (only the menu's copy changed)
+    }
 }
 
 // The button of the page whose first recipe makes `item`, or -1.

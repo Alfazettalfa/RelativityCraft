@@ -330,6 +330,19 @@ void ChatComponent::addMessage(const std::string& text, const TextMeasure& measu
     addParsed(styled, withExtras(styled, extras), measure, options);
 }
 
+void ChatComponent::addMessage(const StyledText& styled, const Font& font, const GameOptions& options) {
+    addMessage(styled, TextMeasure([&font](std::string_view t, bool bold) { return font.width(t, bold); }), options);
+}
+
+void ChatComponent::addMessage(const StyledText& styled, const TextMeasure& measure, const GameOptions& options) {
+    std::vector<ChatSpan> flagged;
+    flagged.reserve(styled.size());
+    for (const TextSpan& span : styled) {
+        if (!span.text.empty()) flagged.push_back(ChatSpan{span, false, {}, {}});
+    }
+    addParsed(styled, std::move(flagged), measure, options);
+}
+
 void ChatComponent::addMessageJson(std::string_view json, const Font& font, const GameOptions& options) {
     addMessageJson(json, TextMeasure([&font](std::string_view t, bool bold) { return font.width(t, bold); }), options);
 }

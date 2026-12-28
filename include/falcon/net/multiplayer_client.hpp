@@ -274,6 +274,10 @@ struct RemoteHandler {
     std::function<void(double x, double y, double z, double dx, double dy, double dz, float yaw, float pitch, int relative)> teleport;
     std::function<void(const StyledText&, bool overlay)> chat;
     std::function<void(float health, int food, float saturation)> health;
+    // ClientboundHurtAnimationPacket (43) on the player's own entity: the yaw the blow came from (LivingEntity.animateHurt).
+    std::function<void(float yaw)> selfHurt;
+    // ClientboundDamageEventPacket (25) on the player's own entity: the damage type's effects name ("hurt", "burning", "drowning", "freezing", "poking").
+    std::function<void(const std::string& effects)> selfDamage;
     std::function<void(float progress, int level)> experience;
     std::function<void(int gameType)> gameMode;
     // ClientboundEntityEventPacket 24..28 on the player's own entity: the permission level (0 everybody, 1 moderators, 2 gamemasters, 3 admins,
@@ -397,9 +401,12 @@ public:
     // The names of the status effects by their number ("regeneration"), from the game's mob_effect registry: what the effect packets carry is a number.
     void setEffectNames(std::vector<std::string> names) { effectNames_ = std::move(names); }
     void setSoundNames(std::vector<std::string> names) { soundNames_ = std::move(names); }  // by the number the game gives each sound event
+    void setDamageTypeEffects(std::vector<std::string> effects) { damageTypeEffects_ = std::move(effects); }  // the effects string of each minecraft:damage_type entry
     // The chunk radius the server said it keeps round the player (ClientboundSetChunkCacheRadiusPacket, 0 before it has said):
     // how far the chunks it sends will reach. The loading screen needs it, since the chunks beyond it are never coming.
     [[nodiscard]] int chunkRadius() const { return serverChunkRadius_; }
+    // The chunk coordinates the server centres its chunk window around (ClientboundSetChunkCacheCenterPacket).
+    [[nodiscard]] ChunkPos chunkCenter() const { return serverChunkCenter_; }
     // The chunks a tick the next chunk_batch_received would ask for: what the batches measured (nine until one has), inside the 0.01 to 64
     // the server clamps to. Kept here rather than inline in the answer so the handshake can be tested without a socket.
     [[nodiscard]] float desiredChunksPerTick() const { return batchRate_.perTick(); }
@@ -574,6 +581,7 @@ private:
     LastSeenTracker lastSeen_;  // the signed messages of others that were seen (every message of ours says which)
     std::map<int, int> containerStates_;  // the state of each menu as the server last said it (a click must carry it)
     std::vector<std::string> soundNames_;
+    std::vector<std::string> damageTypeEffects_;
     int sequence_ = 0;
     int positionReminder_ = 0;
     ClientInformation clientInformation_;
@@ -608,6 +616,7 @@ private:
     std::chrono::steady_clock::time_point batchWatchdog_{};  // when the open batch was started, for the "no chunk_batch_finished" limit below
     BatchRate batchRate_;                                    // what the batches measured (nine a tick until one has)
     int serverChunkRadius_ = 0;                              // what set_chunk_cache_radius said (the chunks the server will send reach this far)
+    ChunkPos serverChunkCenter_{0, 0};                       // what set_chunk_cache_center said (where the server's chunk window is centred)
     void answerChunkBatch(int chunkCount, bool measured);    // chunk_batch_received, with the chunks a tick the batches measured
     void checkChunkBatch();                                  // the limit on a batch that never finishes (see pump)
     // ---- the resource packs of the configuration phase ----

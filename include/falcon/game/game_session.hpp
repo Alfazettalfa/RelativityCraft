@@ -191,6 +191,7 @@ public:
     bool takeCommandSuggestions(int& start, int& length, std::vector<std::string>& list);
     [[nodiscard]] bool gameRuleOn(const std::string& rule) const;
     void addChatMessage(const std::string& text);
+    void addChatMessage(const StyledText& text);
     void addChatComponent(const std::string& json);  // the same for a text component, whose click and hover events work
 
     // Input events the in-game screen passes on (a key was pressed, with the GLFW modifier bits; a mouse button; the wheel turned).
@@ -715,6 +716,11 @@ private:
     [[nodiscard]] Mob* tradeVillager();
     void openTestVillager();  // FALCON_TEST_VILLAGER (a test aid: a villager in front of the player, for a scripted capture)
     void storageBlockReplaced(Block old, Block now, int x, int y, int z);
+    // A block storage is about to be destroyed: a menu still showing it lets go before its containers go (game_session_containers.cpp).
+    void onBlockStorageRemoved(const BlockStorage& storage);
+    // Lets go of whatever storage the menu points at without closing it (the whole world is changing under it).
+    void detachMenuStorage();
+    void closeOpenMenuForWorldChange();
     void connectChest(int x, int y, int z);
     void addExperience(int points);
     void awardFurnaceExperience(BlockStorage& storage);

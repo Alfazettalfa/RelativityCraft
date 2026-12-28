@@ -160,6 +160,9 @@ void testMapsAndBooks() {
         // resolution (the north-west pixel of each 2 x 2 of the old one), and the ring around it is blank.
         const CartographyResult zoom = cartographyResult(held, item("paper"), store);
         LCHECK(zoom.operation == CartographyOperation::Zoom);
+        map = store.find(held.mapId);  // (the zoom's new entry may have moved the store's list)
+        LCHECK(map != nullptr);
+        if (map == nullptr) return;
         LCHECK(zoom.result.mapId != map->id);
         const MapData* scaled = store.find(zoom.result.mapId);
         LCHECK(scaled != nullptr && scaled->scale == 1 && scaled->centerX == map->centerX);

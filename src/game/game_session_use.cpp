@@ -77,6 +77,10 @@ void GameSession::startUsingItem(bool offhand) {
 // (TridentItem.releaseUsing); a shield and a crossbow that has not finished loading do nothing at all.
 void GameSession::releaseUsingItem() {
     if (!usingItem_) return;
+    if (remote_ && usingRemote_) {
+        remote_->sendAction(net::kActionReleaseUse);
+        usingRemote_ = false;
+    }
     const int used = useDuration_ - useTicksLeft_;  // (Item.getUseDuration less the ticks the use has left)
     ItemStack& held = inventory_.item(usedSlot_);
     const bool stillThere = !held.isEmpty() && (usedOffhand_ ? usedSlot_ == Inventory::kOffhand : inventory_.selected == usedSlot_);
@@ -93,6 +97,7 @@ void GameSession::releaseUsingItem() {
 
 void GameSession::stopUsingItem() {
     usingItem_ = false;
+    usingRemote_ = false;
     useTicksLeft_ = 0;
     useDuration_ = 0;
     usedSlot_ = -1;
