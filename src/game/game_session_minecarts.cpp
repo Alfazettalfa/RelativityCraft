@@ -232,7 +232,7 @@ void GameSession::tickLocalMinecarts() {
 }
 
 void GameSession::renderLocalMinecarts(const std::array<double, 3>& camPos) {
-    if (remote_ || !mobs_ || localMinecarts_.empty()) return;
+    if (remote_ || !mobs_ || (localMinecarts_.empty() && !relativity::enabled())) return;
     const Matrix4f viewProj = renderer_.viewProjection();
     const float partial = static_cast<float>(partialTick_);
     const double maxDist = static_cast<double>(renderDistance()) * 16.0;
@@ -241,13 +241,13 @@ void GameSession::renderLocalMinecarts(const std::array<double, 3>& camPos) {
     const std::array<float, 3> fogColor = renderer_.fogColor();
     const std::array<float, 2> fogRange = renderer_.fogRange(fogEnd);
     const auto envFog = renderer_.envFog();
-    for (const LocalMinecart& cart : localMinecarts_) {
-        if (!MobRenderer::supports(cart.type)) continue;
+    drawTrailed(trails_.carts, localMinecarts_, camPos, [&](const LocalMinecart& cart) {
+        if (!MobRenderer::supports(cart.type)) return;
         const int cx = chunkOf(static_cast<int>(std::floor(cart.body.x)));
         const int cz = chunkOf(static_cast<int>(std::floor(cart.body.z)));
-        if (!renderer_.isChunkVisible(cx, cz)) continue;
+        if (!renderer_.isChunkVisible(cx, cz)) return;
         const double dx = cart.body.x - camPos[0], dz = cart.body.z - camPos[2];
-        if (dx * dx + dz * dz > maxDistSq) continue;
+        if (dx * dx + dz * dz > maxDistSq) return;
         MobPose pose;
         pose.position = {cart.xo + (cart.body.x - cart.xo) * partialTick_, cart.yo + (cart.body.y - cart.yo) * partialTick_,
                          cart.zo + (cart.body.z - cart.zo) * partialTick_};
@@ -258,7 +258,7 @@ void GameSession::renderLocalMinecarts(const std::array<double, 3>& camPos) {
                                      static_cast<int>(std::floor(pose.position[2])), sky, block);
         pose.light = entityLightColor(sky, block, static_cast<float>(services_.options.gamma));
         mobs_->render(viewProj, camPos, cart.type, pose, fogColor, fogRange, envFog);
-    }
+    });
 }
 
 std::vector<SavedMinecart> GameSession::savedMinecarts() const {

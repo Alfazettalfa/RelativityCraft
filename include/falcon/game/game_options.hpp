@@ -120,6 +120,10 @@ struct GameOptions {
     bool exclusiveFullscreen = false;
     int exclusiveFullscreenMode = -1;     // index into the monitor's video modes; -1 = the current one
     double gamma = 0.5;                   // "Brightness"
+    double speedOfLight = 0.0;            // relativity: blocks a second, 0 = off ("speed_of_light"; read when the game starts)
+    double relativisticBeaming = 1.0;     // how much of the Doppler effect's brightness is shown, 0..1 ("relativistic_beaming")
+    bool relativityCoast = false;         // flying without air drag ("relativity_coast")
+    bool relativityHud = true;            // the line with the player's speed while relativity is on ("relativity_hud")
     GraphicsApi graphicsApi = GraphicsApi::OpenGL;  // "Graphics API"; kept as "graphicsBackend:opengl" (the old "graphicsApi" number is still read)
 
     // ---- video: quality and performance (the 17 options a graphics preset sets, then the preset) ----

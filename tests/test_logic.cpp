@@ -8,6 +8,7 @@ int main() {
     std::printf("logic tests\n");
     testDayCycle();
     testMobPath();
+    testRelativity();
     testMobMovement();
     testMobFloats();
     testMobSpawning();

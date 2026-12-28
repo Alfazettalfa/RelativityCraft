@@ -626,6 +626,7 @@ GLsync FenceSync(GLenum, GLbitfield) { return nullptr; }
 GLenum ClientWaitSync(GLsync, GLbitfield, GLuint64) { return 0; }
 void DeleteSync(GLsync) {}
 void DispatchCompute(GLuint, GLuint, GLuint) {}
+void PatchParameteri(GLenum, GLint) {}
 void MemoryBarrier(GLbitfield) {}
 
 }  // namespace glemu

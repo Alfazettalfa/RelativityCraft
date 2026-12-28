@@ -1,6 +1,7 @@
 #include "falcon/game/falcon_extras_screen.hpp"
 
 #include "falcon/game/options_video_screens.hpp"
+#include "falcon/game/relativity_screen.hpp"
 #include "falcon/util/text_util.hpp"
 
 #include <algorithm>
@@ -118,7 +119,8 @@ void FalconExtrasScreen::init() {
 
     const int buttonTop = switchTop + 26;
     addButton("LOD Settings", {controlX_, buttonTop, controlWidth, 20}, [this] { navigator_.push(std::make_unique<VideoSettingsScreen>(navigator_, services_)); });
-    panelBottom_ = std::min(std::max(cardsBottom, buttonTop + 24) + kPad, height_ - kFooterHeight - 4);
+    addButton("Relativity...", {controlX_, buttonTop + 23, controlWidth, 20}, [this] { navigator_.push(std::make_unique<RelativityScreen>(navigator_, services_)); });
+    panelBottom_ = std::min(std::max(cardsBottom, buttonTop + 47) + kPad, height_ - kFooterHeight - 4);
     addButton(text("gui.done"), {(width_ - kDoneWidth) / 2, height_ - kFooterHeight + 3, kDoneWidth, kDoneHeight}, [this] { onClose(); });
 }
 

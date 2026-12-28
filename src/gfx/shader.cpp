@@ -1,5 +1,7 @@
 #include "falcon/gfx/shader.hpp"
 
+#include "falcon/util/relativity.hpp"
+
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
@@ -103,10 +105,20 @@ std::string adaptTo140(const char* source, bool vertex, std::vector<Binding>& at
     return out;
 }
 
+bool tessellationAvailable() { return !gl::openGl31Mode() && gl::PatchParameteri != nullptr && gl::contextMajor >= 4 && gl::glslVersion() >= 330; }
+
 }  // namespace
+
+gl::GLenum terrainPrimitive() { return relativity::enabled() && tessellationAvailable() ? gl::PATCHES : gl::TRIANGLES; }
 
 ShaderProgram::ShaderProgram(const char* name, const char* vertexSource,
                              const char* fragmentSource) {
+    // (the world's programs, and only they, have the stages that bend their triangles)
+    const bool tessellated = terrainPrimitive() == gl::PATCHES && std::strncmp(name, "world", 5) == 0;
+    const std::string vertexExpanded = relativity::expandShader(vertexSource, true, tessellated), fragmentExpanded = relativity::expandShader(fragmentSource, false);
+    const bool endPortal = std::strstr(vertexSource, "#define END_PORTAL") != nullptr;
+    vertexSource = vertexExpanded.c_str();
+    fragmentSource = fragmentExpanded.c_str();
     std::string vertex140, fragment140;
     std::vector<Binding> attribs, fragOuts, unused;
     const bool legacy = gl::glslVersion() < 330;
@@ -124,6 +136,15 @@ ShaderProgram::ShaderProgram(const char* name, const char* vertexSource,
     for (const Binding& b : fragOuts) gl::BindFragDataLocation(id_, b.index, b.name.c_str());
     gl::AttachShader(id_, vs);
     gl::AttachShader(id_, fs);
+    if (tessellated) {
+        const gl::GLuint control = compile(gl::TESS_CONTROL_SHADER, relativity::tessControlShader().c_str(), name);
+        const gl::GLuint evaluation = compile(gl::TESS_EVALUATION_SHADER, relativity::tessEvaluationShader(endPortal).c_str(), name);
+        gl::AttachShader(id_, control);
+        gl::AttachShader(id_, evaluation);
+        gl::DeleteShader(control);  // (kept by the program until it goes)
+        gl::DeleteShader(evaluation);
+        gl::PatchParameteri(gl::PATCH_VERTICES, 3);
+    }
     gl::LinkProgram(id_);
     gl::DeleteShader(vs);
     gl::DeleteShader(fs);
@@ -140,23 +161,41 @@ ShaderProgram::ShaderProgram(const char* name, const char* vertexSource,
         throw std::runtime_error(std::string("shader '") + name + "' failed to link: " +
                                  log.data());
     }
+    if (relativity::enabled()) {
+        relativity_ = {uniform("uRelMomentum"), uniform("uRelGamma"),          uniform("uRelBeaming"),   uniform("uRelSource"),
+                       uniform("uRelSourceMomentum"), uniform("uRelDistance"), uniform("uRelBlockShare"), 0};
+    }
 }
 
 ShaderProgram::~ShaderProgram() {
     if (id_ != 0) gl::DeleteProgram(id_);
 }
 
-ShaderProgram::ShaderProgram(ShaderProgram&& other) noexcept : id_(std::exchange(other.id_, 0)) {}
+ShaderProgram::ShaderProgram(ShaderProgram&& other) noexcept : id_(std::exchange(other.id_, 0)), relativity_(other.relativity_) {}
 
 ShaderProgram& ShaderProgram::operator=(ShaderProgram&& other) noexcept {
     if (this != &other) {
         if (id_ != 0) gl::DeleteProgram(id_);
         id_ = std::exchange(other.id_, 0);
+        relativity_ = other.relativity_;
     }
     return *this;
 }
 
-void ShaderProgram::use() const { gl::UseProgram(id_); }
+void ShaderProgram::use() const {
+    gl::UseProgram(id_);
+    if (relativity_.momentum < 0) return;
+    const relativity::FrameState& now = relativity::frame();
+    if (relativity_.revision == now.revision) return;
+    relativity_.revision = now.revision;
+    gl::Uniform3f(relativity_.momentum, now.momentum[0], now.momentum[1], now.momentum[2]);
+    if (relativity_.gamma >= 0) gl::Uniform1f(relativity_.gamma, now.gamma);
+    if (relativity_.beaming >= 0) gl::Uniform1f(relativity_.beaming, static_cast<float>(relativity::beaming()));
+    if (relativity_.source >= 0) gl::Uniform3f(relativity_.source, now.sourceBeta[0], now.sourceBeta[1], now.sourceBeta[2]);
+    if (relativity_.sourceMomentum >= 0) gl::Uniform4f(relativity_.sourceMomentum, now.sourceMomentum[0], now.sourceMomentum[1], now.sourceMomentum[2], now.sourceGamma);
+    if (relativity_.distance >= 0) gl::Uniform1f(relativity_.distance, now.sourceDistance);
+    if (relativity_.blockShare >= 0) gl::Uniform1f(relativity_.blockShare, now.blockShare);
+}
 
 gl::GLint ShaderProgram::uniform(const char* name) const {
     return gl::GetUniformLocation(id_, name);

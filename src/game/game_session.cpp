@@ -24,6 +24,8 @@
 #include "falcon/shaderpacks/iris_blocks.hpp"
 
 #include "falcon/game/mod_content_apply.hpp"
+#include "falcon/util/relativity.hpp"
+#include "falcon/util/threads.hpp"
 
 #include <chrono>
 #include <cctype>
@@ -161,7 +163,7 @@ std::shared_ptr<const ItemRegistry> loadItems(const ScreenServices& services, co
         // The mods' recipes, gathered here (on the game's thread) and handed to the loading thread by value: a mod's own list must not be read from another thread.
         const ExtraRecipes modRecipes = modExtraRecipes(services.wasmMods.get());
         // The mods' recipes: the game's own table first, theirs after it (RecipeManager::extended), here on the loading thread with the rest.
-        std::thread([items, dataDir, cache, modRecipes] {
+        runDetached([items, dataDir, cache, modRecipes] {
             std::string recipeError;
             auto recipes = RecipeManager::loadFromGameData(dataDir, cache, *items, recipeError);
             if (recipes) {
@@ -177,10 +179,10 @@ std::shared_ptr<const ItemRegistry> loadItems(const ScreenServices& services, co
             } else {
                 falcon::log::line("recipes: %s\n", recipeError.c_str());
             }
-        }).detach();
+        });
         // The work stations' tables (the stonecutting and smithing recipes and the banner patterns) are read from the same folder, so they are read
         // here too: one pass of the same few thousand small files, on the same kind of thread, rather than a stall the first time a station is opened.
-        std::thread([items, dataDir] {
+        runDetached([items, dataDir] {
             std::string stationError;
             auto stations = StationData::loadFromGameData(dataDir, *items, stationError);
             if (stations) {
@@ -190,7 +192,7 @@ std::shared_ptr<const ItemRegistry> loadItems(const ScreenServices& services, co
             } else {
                 falcon::log::line("stations: %s\n", stationError.c_str());
             }
-        }).detach();
+        });
     }
     return items;
 }
@@ -723,6 +725,7 @@ GameSession::~GameSession() {
     if (services_.mods && ready_ && !remote_) services_.mods->left();  // (ClientPlayConnectionEvents.DISCONNECT)
     if (services_.wasmMods) services_.wasmMods->setBridge({});  // (nothing of this world may be reached from a mod once it is gone)
     if (remote_) net::setComponentTranslator(nullptr);
+    if (relativityLog_ != nullptr) std::fclose(relativityLog_);
     save();
     finishSaving();  // (save() returns early in some cases: an autosave may still be writing)
 }
@@ -1364,13 +1367,17 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
         } else renderer_.setZoom(player_.x, player_.z, -std::sin(yaw), std::cos(yaw), halfAngle, zoom ? reach : 0);
     }
     renderer_.setLodZoom(1.0f / std::max(0.05f, fovModifier_));  // (the LOD quadtree refines with the zoom, and builds the cone looked through first)
-    renderer_.update(player_.x, player_.z, distance, ready_ ? 1.5 : 6.0);
+    // (the frame is drawn between the last two ticks)
+    renderer_.setSlowLight(relativity::enabled() ? relativity::speedOfLight() : 0.0, (static_cast<double>(worldTicks_) - 1.0 + partialTick_) / 20.0, player_.eye());
+    if (!relativity::enabled()) particles_.setLight({}, 0.0);
+    const bool racing = relativity::enabled() && relativity::length(observerVelocity()) * relativisticRate() > 100.0;  // (chunks come in by the hundred)
+    renderer_.update(player_.x, player_.z, distance, racing ? 8.0 : ready_ ? 1.5 : 6.0);
     if (ready_) {  // far tiles are all work for the threads: while some are being made, more of the PC makes them
         // The LOD fill (Real Terrain Distance) is also pure worker work, and it is the slowest thing in the game while it
         // runs: it gets the same extra share, so a ring fills at three quarters of the PC, not half. It asks for its chunks
         // behind every chunk the player needs, so a frame is never delayed by it.
         const bool busy = (services_.options.lodsEnabled && renderer_.lodStats().tilesBuilding > 0) || renderer_.lodFillActive();
-        const unsigned workers = busy ? lodWorkerCount() : workerCount();
+        const unsigned workers = racing ? loadWorkerCount() : busy ? lodWorkerCount() : workerCount();
         if (workers != renderer_.activeWorkers()) renderer_.setActiveWorkers(workers);
     }
     // (The old idle call to trimWorkingSet() was removed: SetProcessWorkingSetSize(-1,-1) empties every page out of RAM, so the
@@ -1525,6 +1532,7 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
     }
     // The game's clock runs while the player steers and while the inventory is open; the pause menu and the others stop it.
     if (active || keepTicking) tickPlayer(frameSeconds, active);  // (a pinned camera, for screenshots, freezes the player, not the world)
+    waitForWorld();
     if (active || keepTicking) tickHud(frameSeconds);
     tickOverlays(frameSeconds);  // the big text and the action bar go on while a menu is open (Gui.tick), so they are not stopped with the world
     if (playerAgeTicks_ - lastSaveTicks_ >= 6000.0) {  // every five minutes of play, as the game does
@@ -1799,6 +1807,7 @@ void GameSession::addChatMessage(const std::string& text) {
 void GameSession::chatInput(const std::string& text) {
     if (text.empty()) return;
     chat_.remember(text);
+    if (text[0] == '/' && relativityCommand(text.substr(1))) return;
     if (text[0] == '/' && runModCommand(text.substr(1))) return;  // (a mod's client command)
     if (wasm::ModHost* wasmHost = wasmMods(); wasmHost != nullptr && text[0] != '/') wasmHost->chatSent(text);  // (kEventChatSent, before it goes out)
     if (remote_) {  // on a server it is the server that answers

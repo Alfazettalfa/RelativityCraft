@@ -16,6 +16,7 @@ inline constexpr float kDegrees = kPi / 180.0f;
 
 inline constexpr char kVertex[] = R"(// vk: entity.vert
 #version 330 core
+//#relativity
 layout(location = 0) in vec3 aPos;   // relative to the camera
 layout(location = 1) in vec2 aUv;    // 0..1 on the 64x64 skin
 layout(location = 2) in float aShade;
@@ -27,7 +28,7 @@ out vec2 vUv;
 out float vShade;
 out float vDist;
 void main() {
-    gl_Position = uProj * vec4(aPos, 1.0);
+    gl_Position = uProj * vec4(REL_POSITION(aPos), 1.0);
     vUv = aUv;
     vShade = aShade;
     vDist = length(aPos);
@@ -36,6 +37,7 @@ void main() {
 
 inline constexpr char kFragment[] = R"(// vk: entity.frag
 #version 330 core
+//#relativity
 in vec2 vUv;
 in float vShade;
 in float vDist;
@@ -59,7 +61,7 @@ void main() {
         fog = max(fog, clamp((vDist - uFogRange.x) / span1, 0.0, 1.0));
     if (span2 > 0.0)
         fog = max(fog, clamp((vDist - uEnvFog.x) / span2, 0.0, 1.0));
-    frag = vec4(mix(lit * uLight, uFogColor, fog), 1.0);
+    frag = vec4(mix(REL_SURFACE(lit, uLight, REL_SKY_PART(uLight)), REL_HAZE(uFogColor), fog), 1.0);
 }
 )";
 

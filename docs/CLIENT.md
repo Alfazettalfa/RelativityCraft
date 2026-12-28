@@ -186,7 +186,7 @@ with stb_vorbis and played through a small software mixer on a miniaudio output 
 | `--mem-report`          | Print the process's RAM use after each loading step |
 | `--play <folder>`       | Open this world of `<game dir>/saves` right away |
 | `--cam X,Y,Z,YAW,PITCH` | Put the player there and let them fly (for screenshots) |
-| `--edit X,Y,Z,BLOCK`    | Set a block once the world is ready, e.g. `16,-61,0,air` (repeatable) |
+| `--edit X,Y,Z,BLOCK[@S]` | Set a block once the world is ready, e.g. `16,-61,0,air`, or S seconds in (repeatable) |
 | `--bench <seconds>`     | With `--play`: fly a fixed path, print frame times and RAM, exit |
 | `--fps-test <seconds>`  | With `--play`: run the Highest FPS Test that long, print the rate, exit (nothing is drawn but the label) |
 | `--render-distance N@S` | Set the Render Distance option to N after S seconds (to watch the world shrink or grow) |

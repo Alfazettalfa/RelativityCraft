@@ -182,9 +182,16 @@ void GameSession::tickFishing() {
 // The bobber and the line from the rod to it, drawn with the entities (the game draws the hook as a quarter-block ball, white above and
 // red below, and the line as a thin white strand that sags between the rod's tip and the bobber).
 void GameSession::renderFishingRod(const Camera& cam) {
-    if (remote_ || !mobs_ || !fishing_) return;
-    const FishingBobber& hook = fishing_->bobber;
+    if (remote_ || !mobs_) return;
     const std::array<double, 3> camPos = {cam.x, cam.y, cam.z};
+    if (relativity::enabled()) {
+        trails_.bobber.drawSeen(camPos, partialTick_, [&](const LocalFishing& f) { drawFishingRod(f.bobber, camPos); });
+    } else if (fishing_) {
+        drawFishingRod(fishing_->bobber, camPos);
+    }
+}
+
+void GameSession::drawFishingRod(const FishingBobber& hook, const std::array<double, 3>& camPos) {
     const int cx = chunkOf(static_cast<int>(std::floor(hook.x)));
     const int cz = chunkOf(static_cast<int>(std::floor(hook.z)));
     if (!renderer_.isChunkVisible(cx, cz)) return;

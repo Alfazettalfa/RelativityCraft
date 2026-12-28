@@ -240,7 +240,7 @@ void GameSession::tickLocalBoats(const BoatInput& ridden, bool steering) {
 }
 
 void GameSession::renderLocalBoats(const std::array<double, 3>& camPos) {
-    if (remote_ || !mobs_ || localBoats_.empty()) return;
+    if (remote_ || !mobs_ || (localBoats_.empty() && !relativity::enabled())) return;
     const Matrix4f viewProj = renderer_.viewProjection();
     const float partial = static_cast<float>(partialTick_);
     const double maxDist = static_cast<double>(renderDistance()) * 16.0;
@@ -249,13 +249,13 @@ void GameSession::renderLocalBoats(const std::array<double, 3>& camPos) {
     const std::array<float, 3> fogColor = renderer_.fogColor();
     const std::array<float, 2> fogRange = renderer_.fogRange(fogEnd);
     const auto envFog = renderer_.envFog();
-    for (const LocalBoat& boat : localBoats_) {
-        if (!MobRenderer::supports(boat.type)) continue;
+    drawTrailed(trails_.boats, localBoats_, camPos, [&](const LocalBoat& boat) {
+        if (!MobRenderer::supports(boat.type)) return;
         const int cx = chunkOf(static_cast<int>(std::floor(boat.body.x)));
         const int cz = chunkOf(static_cast<int>(std::floor(boat.body.z)));
-        if (!renderer_.isChunkVisible(cx, cz)) continue;
+        if (!renderer_.isChunkVisible(cx, cz)) return;
         const double dx = boat.body.x - camPos[0], dz = boat.body.z - camPos[2];
-        if (dx * dx + dz * dz > maxDistSq) continue;
+        if (dx * dx + dz * dz > maxDistSq) return;
         MobPose pose;
         pose.position = {boat.xo + (boat.body.x - boat.xo) * partialTick_, boat.yo + (boat.body.y - boat.yo) * partialTick_,
                          boat.zo + (boat.body.z - boat.zo) * partialTick_};
@@ -271,7 +271,7 @@ void GameSession::renderLocalBoats(const std::array<double, 3>& camPos) {
                                      static_cast<int>(std::floor(pose.position[2])), sky, block);
         pose.light = entityLightColor(sky, block, static_cast<float>(services_.options.gamma));
         mobs_->render(viewProj, camPos, boat.type, pose, fogColor, fogRange, envFog);
-    }
+    });
 }
 
 std::vector<SavedBoat> GameSession::savedBoats() const {

@@ -1,4 +1,5 @@
 #include "falcon/game/game_session.hpp"
+#include "falcon/util/relativity.hpp"
 #include "game_session_internal.hpp"
 
 #include "falcon/game/block_placement.hpp"
@@ -493,7 +494,8 @@ bool GameSession::useItemRemote() {
 
 void GameSession::interact(double dt, bool active) {
     if (sleeping_) return;
-    const auto look = Look{player_.yaw, player_.pitch}.forward();
+    // (what is seen in the middle of the picture lies in another direction for a player who moves near the speed of light)
+    const auto look = relativity::enabled() ? relativity::worldDirection(Look{player_.yaw, player_.pitch}.forward(), relativity::observer()) : Look{player_.yaw, player_.pitch}.forward();
     const std::array<double, 3> eye = player_.eyePosition(partialTick_);
     target_ = raycastBlocks(renderer_.level(), eye, look, kReach);
     // End portal frames have a raised outline. If a stale or minimal outline table omitted that shape, the normal ray

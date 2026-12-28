@@ -1,5 +1,8 @@
 #pragma once
 
+#include "falcon/util/relativity.hpp"
+
+#include <algorithm>
 #include <array>
 #include <cmath>
 
@@ -43,11 +46,47 @@ struct Frustum {
     std::array<std::array<float, 4>, 6> planes{};  // a, b, c, d with a*x + b*y + c*z + d >= 0 inside
     // False only if the box (min..max) is completely outside one plane, so it cannot be seen.
     [[nodiscard]] bool mayContain(const std::array<float, 3>& lo, const std::array<float, 3>& hi) const {
+        if (moving) return mayContainMoving(lo, hi);
         for (const auto& p : planes) {
             const float x = p[0] >= 0 ? hi[0] : lo[0];
             const float y = p[1] >= 0 ? hi[1] : lo[1];
             const float z = p[2] >= 0 ? hi[2] : lo[2];
             if (p[0] * x + p[1] * y + p[2] * z + p[3] < 0.0f) return false;
+        }
+        return true;
+    }
+
+    // Seen by an observer who moves near the speed of light: the box is in the world, the planes are in the picture. A point p of the world is seen
+    // along L(p) + gamma beta |p| (L linear, see relativity.hpp), so a plane a of the picture is the plane L(a) of the world plus a multiple of the
+    // distance; the largest value over the box is bounded by taking the two apart. Only the four sides count: near and far are cut by the caller.
+    bool moving = false;
+    struct Side {
+        double x = 0, y = 0, z = 0, perDistance = 0, slack = 0;  // (doubles: near the speed of light the two parts are large and nearly cancel)
+    };
+    std::array<Side, 4> sides{};
+    void setObserver(const relativity::Vec& beta) {
+        const double g = relativity::gammaOf(relativity::length(beta));
+        moving = g > 1.0 + 1.0e-9;
+        if (!moving) return;
+        for (std::size_t i = 0; i < sides.size(); ++i) {
+            const relativity::Vec a = {static_cast<double>(planes[i][0]), static_cast<double>(planes[i][1]), static_cast<double>(planes[i][2])};
+            const double along = relativity::dot(a, beta), k = g * g / (g + 1.0) * along;
+            // (view bobbing shifts the planes off the eye; a point may be drawn up to (1 + b) gamma nearer or farther than |p'|)
+            const double slack = std::abs(static_cast<double>(planes[i][3])) * g * 2.0;
+            sides[i] = {a[0] + beta[0] * k, a[1] + beta[1] * k, a[2] + beta[2] * k, g * along, slack};
+        }
+    }
+    [[nodiscard]] bool mayContainMoving(const std::array<float, 3>& lo, const std::array<float, 3>& hi) const {
+        double near2 = 0.0, far2 = 0.0;
+        for (std::size_t i = 0; i < 3; ++i) {
+            const double nearest = std::max({lo[i], -hi[i], 0.0f}), farthest = std::max(std::abs(lo[i]), std::abs(hi[i]));
+            near2 += nearest * nearest;
+            far2 += farthest * farthest;
+        }
+        const double nearest = std::sqrt(near2), farthest = std::sqrt(far2);
+        for (const Side& s : sides) {
+            const double x = s.x >= 0 ? hi[0] : lo[0], y = s.y >= 0 ? hi[1] : lo[1], z = s.z >= 0 ? hi[2] : lo[2];
+            if (s.x * x + s.y * y + s.z * z + s.perDistance * (s.perDistance >= 0 ? farthest : nearest) + s.slack < 0.0) return false;
         }
         return true;
     }
@@ -126,6 +165,7 @@ struct Frustum {
         f.planes[4][static_cast<std::size_t>(k)] = r3[static_cast<std::size_t>(k)] + r2[static_cast<std::size_t>(k)];  // near
         f.planes[5][static_cast<std::size_t>(k)] = r3[static_cast<std::size_t>(k)] - r2[static_cast<std::size_t>(k)];  // far
     }
+    if (relativity::enabled()) f.setObserver(relativity::observer());
     return f;
 }
 

@@ -5,6 +5,7 @@
 
 #include "falcon/assets/resource_manager.hpp"
 #include "falcon/game/advancements.hpp"
+#include "falcon/game/light_trails.hpp"
 #include "falcon/game/chat.hpp"
 #include "falcon/game/command_tree.hpp"
 #include "falcon/game/effect_rules.hpp"
@@ -204,6 +205,17 @@ public:
 
     // For tests and the benchmark: put the player somewhere and make them fly (nothing falls).
     void teleport(double x, double y, double z, float yaw, float pitch);
+    // ---- relativity (game_session_relativity.cpp) ----
+    // The velocity (blocks a second) of a camera that a script moves: teleport() alone says where it is, not how fast it goes.
+    void setPathVelocity(const std::optional<std::array<double, 3>>& velocity) { pathVelocity_ = velocity; }
+    [[nodiscard]] bool isLoaded(int x, int z) const { return renderer_.level().isLoaded(x, z); }
+    [[nodiscard]] double worldSeconds() const { return worldSeconds_; }  // the world's own time since it opened (the player's, times gamma)
+    void setExact(bool exact) { exact_ = exact; }  // a recording: it waits for the world instead of going slower (see affordable)
+    [[nodiscard]] std::string relativityLine() const;       // "99.94% of light (20 blocks/s)   world's time x29.00", or nothing
+    bool relativityCommand(const std::string& line);        // /relativity and /lightspeed (without the slash); false when it is another
+    [[nodiscard]] const std::string& worldFolder() const { return info_.folder; }
+    bool openRelativityLog(const std::filesystem::path& file);
+    bool addMobProbe(const std::string& type, const std::array<double, 3>& position, const std::array<double, 3>& velocity);
     // Flies a fixed path for `seconds` and measures; benchmarkDone() turns true when it has finished.
     void startBenchmark(double seconds);
     // --lod-bench: times making every LOD tile of `radiusChunks` chunks (on every core, then on one), then lodBenchmarkDone() is true.
@@ -583,7 +595,13 @@ private:
     // LevelEventHandler: the particles a numbered level event stands for.
     void levelEventParticles(int type, int x, int y, int z, int data);
     // The thrown things (game_session_thrown.cpp).
+    struct Thrown {  // something in the air that is drawn as an item's flat picture
+        std::string item;
+        double x, y, z;
+        std::uint32_t potionColour = 0;  // of a splash or lingering potion, else 0
+    };
     void renderThrown(const std::array<double, 3>& camPos);
+    void drawThrown(const std::vector<Thrown>& shown, const std::array<double, 3>& camPos);
     void tickRemoteThrownTrails();
     std::map<int, std::pair<int, std::array<double, 3>>> remoteThrown_;  // the server's thrown things a tick ago: entity id to type and place
     void eyeTrail(double x, double y, double z, double vx, double vy, double vz);
@@ -1003,6 +1021,7 @@ private:
     // bobber is cast for the moment, and the game keeps none in a save.
     struct LocalFishing {
         FishingBobber bobber;
+        int seenId = 0;
         bool announced = false;  // (a test aid: the log has said where the cast came down)
     };
     // FishingRodItem.use: a rod with a bobber out reels that one in; a rod without one casts a new bobber out from the eye. False
@@ -1015,6 +1034,7 @@ private:
     // One game tick of the bobber: its flight, its float, and the bite.
     void tickFishing();
     void renderFishingRod(const Camera& cam);
+    void drawFishingRod(const FishingBobber& hook, const std::array<double, 3>& camPos);
     // The water the bobber asks about, and the game's open-water rule over the block it floats on.
     [[nodiscard]] FishingLevel fishingLevel();
     std::optional<LocalFishing> fishing_;  // the bobber that is out, if one is
@@ -1041,6 +1061,7 @@ private:
         double targetX = 0.0, targetY = 0.0, targetZ = 0.0;
         bool hasTarget = false;
         bool surviveAfterDeath = true;
+        int seenId = 0;
         int age = 0;
         int dimension = 0;
     };
@@ -1101,6 +1122,7 @@ private:
         double xo = 0.0, yo = 0.0, zo = 0.0;
         int age = 0;
         int life = 0;
+        int seenId = 0;  // (its trail of light: see Trails)
         bool shot = false;  // shot at an angle (a dispenser's): it keeps its speed instead of climbing
         int dimension = 0;
     };
@@ -1124,6 +1146,7 @@ private:
         double xo = 0.0, yo = 0.0, zo = 0.0;  // where it was a tick ago, for the frames between ticks
         int age = 0;
         int stuck = 0;  // ticks since it stopped in a block (0: in flight)
+        int seenId = 0;
         int dimension = 0;
         bool returning = false;  // loyalty: on its way back
         bool free = false;       // thrown in creative: there is nothing to get back (AbstractArrow.Pickup.CREATIVE_ONLY)
@@ -1806,6 +1829,68 @@ private:
     double fpsAccumulated_ = 0.0;
     int fpsFrames_ = 0;
     FrameStats frameStats_;
+    // Where the things that move have been, so that each is drawn where its light left it (game/light_trails.hpp; the mobs keep their own, world/mob.hpp).
+    template <class T>
+    struct BodyTrailTraits {  // a boat, a cart: the place is the body's
+        static constexpr double kMiddle = 0.3;
+        static int id(const T& t) { return t.id; }
+        static std::array<double, 3> place(const T& t) { return {t.body.x, t.body.y, t.body.z}; }
+        static void put(T& t, const std::array<double, 3>& p) {
+            t.body.x = t.xo = p[0];
+            t.body.y = t.yo = p[1];
+            t.body.z = t.zo = p[2];
+        }
+    };
+    struct BobberTrailTraits {
+        static constexpr double kMiddle = 0.0;
+        static int id(const LocalFishing& t) { return t.seenId; }
+        static std::array<double, 3> place(const LocalFishing& t) { return {t.bobber.x, t.bobber.y, t.bobber.z}; }
+        static void put(LocalFishing& t, const std::array<double, 3>& p) {
+            t.bobber.x = t.bobber.xo = p[0];
+            t.bobber.y = t.bobber.yo = p[1];
+            t.bobber.z = t.bobber.zo = p[2];
+        }
+    };
+    struct Trails {
+        LightTrails<ItemEntity, PlainTrailTraits<ItemEntity, &ItemEntity::id, 25>> items;
+        LightTrails<XpOrb, PlainTrailTraits<XpOrb, &XpOrb::id, 10>> orbs;
+        LightTrails<Projectile, PlainTrailTraits<Projectile, &Projectile::id, 0>> shots;
+        LightTrails<FallingBlock, PlainTrailTraits<FallingBlock, &FallingBlock::id, 50>> falling;
+        LightTrails<PrimedTnt, PlainTrailTraits<PrimedTnt, &PrimedTnt::id, 50>> tnt;
+        LightTrails<LocalPotion, PlainTrailTraits<LocalPotion, &LocalPotion::seenId, 12>> potions;
+        LightTrails<LocalTrident, PlainTrailTraits<LocalTrident, &LocalTrident::seenId, 0>> tridents;
+        LightTrails<LocalRocket, PlainTrailTraits<LocalRocket, &LocalRocket::seenId, 0>> rockets;
+        LightTrails<LocalBoat, BodyTrailTraits<LocalBoat>> boats;
+        LightTrails<LocalMinecart, BodyTrailTraits<LocalMinecart>> carts;
+        LightTrails<LocalFishing, BobberTrailTraits> bobber;
+    };
+    Trails trails_;
+    int nextSeenId_ = 1;
+    // Runs draw(thing) for each of `things`, or with slow light for each one that is seen, as and where it is seen.
+    template <class Trail, class Things, class Draw>
+    void drawTrailed(Trail& trail, const Things& things, const std::array<double, 3>& eye, Draw&& draw) {
+        if (relativity::enabled() && !remote_) return trail.drawSeen(eye, partialTick_, draw);
+        for (const auto& thing : things) draw(thing);
+    }
+    std::array<double, 3> velocity_{}, velocityO_{};  // the player's, blocks a second, this tick and the last
+    std::optional<std::array<double, 3>> pathVelocity_;
+    double worldSeconds_ = 0.0, playerSeconds_ = 0.0, playerClock_ = 0.0;
+    std::FILE* relativityLog_ = nullptr;
+    long long relativityFrame_ = 0, worldTicks_ = 0;
+    [[nodiscard]] std::array<double, 3> observerVelocity() const;
+    [[nodiscard]] double relativisticRate() const;  // seconds of the world in a second of the player's: gamma, or 1 without relativity
+    double worldSecondsFor(double playerSeconds);
+    double affordable(double playerSeconds);
+    void waitForWorld();
+    double pace_ = 1.0, shownPace_ = 1.0;  // how much slower than life everything goes, while the PC cannot keep up (1: not at all)
+    double tickMillis_ = 0.5;              // what a tick of the world takes
+    bool exact_ = false;
+    bool advancePlayerClock();
+    void noteVelocity();
+    void beginRelativisticFrame();
+    void recordTrails();
+    bool mobAsSeen(const Mob& now, const std::array<double, 3>& eye, Mob& seen);
+    void logRelativisticFrame(const Camera& cam, int width, int height);
     bool pinnedPose_ = false;  // teleported: the camera stays where it was put
     bool trimPending_ = false;  // a burst of loading happened: give the memory it used back once things are quiet
     double quietSeconds_ = 0.0;

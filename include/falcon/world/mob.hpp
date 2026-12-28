@@ -27,6 +27,9 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include <memory>
+#include <unordered_map>
+#include <deque>
 
 namespace falcon {
 
@@ -162,6 +165,9 @@ struct Mob {
     float health = 20.0f;
     bool onGround = false, inWater = false, inLava = false, horizontalCollision = false;
     double fallDistance = 0.0;
+    // The mob's own clock, in ticks (time dilation): behind the world's while it moves. What it lives through (age, goals, burning) goes by it.
+    double properTicks = 0.0;
+    std::optional<std::array<double, 3>> probe;  // a test's mob: it flies on at this speed (blocks a tick) and does nothing else
     int age = 0;
     int hurtTime = 0, invulnerable = 0, deathTime = 0;
     struct Effect {
@@ -357,6 +363,19 @@ struct MobTick {
     std::function<bool(int x, int y, int z)> rainsAt;  // Level.isRainingAt
 };
 
+// A mob as it was at the end of a tick, kept while light is slow (util/relativity.hpp): what is seen of it is what it was when its light left.
+struct MobSample {
+    double x, y, z, properTicks;
+    float yaw, headYaw, headPitch, limbPos, limbSpeed, health, flapTime, action;
+    int age, hurtTime, deathTime, burn, fuse, fuseDir;
+};
+struct MobTrail {
+    std::deque<MobSample> samples;  // one a world tick, the newest last
+    long long lastTick = 0;
+    bool bornHere = false;          // it appeared while the world ran: before its first sample there was nothing to see
+    std::shared_ptr<const Mob> gone;  // the mob, once it is no more: it is seen until its last light has gone by
+};
+
 class Mobs {
 public:
     explicit Mobs(MobsHost host, std::uint64_t seed = 0);
@@ -386,6 +405,16 @@ public:
     // /kill and /gamemode peaceful: removes the mobs the test selects, returning how many.
     int remove(const std::function<bool(const Mob&)>& which);
     void clear();
+
+    // ---- slow light (world/mob_senses.cpp) ----
+    // After a tick of the world: where every mob and the player are now, kept for as long as light needs for `reach` blocks.
+    void recordTrails(const std::array<double, 3>& playerFeet, double playerEyeY, float playerYaw, float playerPitch, double reach);
+    [[nodiscard]] std::unordered_map<int, MobTrail>& trails() { return trails_; }
+    [[nodiscard]] long long trailTick() const { return trailTick_; }
+    // A test's look into it: where the mob sees the player's feet, and another mob (nothing while light is not slow).
+    [[nodiscard]] std::optional<std::array<double, 3>> playerSeenBy(int id) const;
+    [[nodiscard]] std::optional<std::array<double, 3>> mobSeenBy(int id, int other) const;
+
     // A shot from outside a mob: the player's arrow (ownerId projectiles::kPlayerOwner, which is what makes it hit mobs), or a
     // dispenser's. What its weapon was enchanted with is filled into the shot's own fields afterwards (punch, piercing, flame, crit).
     void shoot(Projectile::Kind kind, double x, double y, double z, double vx, double vy, double vz, float damage, int ownerId, int warmup = 0);    // The loot a mob with canPickUpLoot takes off the ground (Mob.aiStep's item scan): an item the mob's own slot would take and that is better
@@ -434,6 +463,18 @@ public:
 
 private:
     friend struct MobBrain;
+    friend class MobSenses;
+    void remember(const Mob& m);  // it is about to be taken out of the world: what is still to be seen of it is kept
+    struct PlayerSample {
+        std::array<double, 3> feet{};
+        double eyeY = 0.0;
+        float yaw = 0.0f, pitch = 0.0f;
+    };
+    std::unordered_map<int, MobTrail> trails_;
+    std::deque<PlayerSample> playerTrail_;
+    long long trailTick_ = 0;
+    MobTick sensed_;                      // the tick as one mob perceives it (MobSenses)
+    class MobSenses* senses_ = nullptr;   // the mob that is thinking now, when it sees the world late
     struct PendingSpawn {
         std::string type;
         double x = 0.0, y = 0.0, z = 0.0;
@@ -443,6 +484,7 @@ private:
     [[nodiscard]] int randomInt(int bound) { return bound <= 0 ? 0 : static_cast<int>(random() * static_cast<float>(bound)) % bound; }
 
     void tickMob(Mob& m, const MobTick& in);
+    void moveMob(Mob& m, const MobTick& in);  // the body's half of a tick: its motion and what shows it
     void seatRiders();  // every rider is put on its mount after both have moved
     void tickLead(Mob& m, const MobTick& in);  // what the lead does to the one on it, and when it snaps
     // The kit a species comes with, put on a mob that has just been spawned (Mob.finalizeSpawn, which rolls it once, at spawn).

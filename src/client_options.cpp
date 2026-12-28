@@ -101,6 +101,12 @@ std::string usageText() {
            "  --mem-report            Print the process's RAM use after each loading step\n"
            "  --play <folder>         Open this world of <game dir>/saves right away\n"
            "  --cam X,Y,Z,YAW,PITCH   Put the player there and let them fly (for screenshots)\n"
+           "  --speed-of-light <n>    Special relativity with light at n blocks a second (0: off; the option speed_of_light keeps it)\n"
+           "  --beaming <0..1>        How much of the Doppler effect's change of brightness is shown (default 1, all of it)\n"
+           "  --relativity-log <file> Write every frame's clocks, velocity and mobs as a line of JSON\n"
+           "  --mob-probe <type>:<x>,<y>,<z>,<vx>,<vy>,<vz>  A mob that flies straight on at that velocity (repeatable, for measuring)\n"
+           "  --new-world             Make the world of --play if it is not there; --world-type flat|amplified,\n"
+           "                          --world-seed <n> and --gamerule <name>=<value> (repeatable) say how\n"
            "  --bench <seconds>       Fly a fixed path, print frame times and memory, and exit (needs --play)\n"
            "  --fps-test <seconds>    Run the Highest FPS Test for that long, print the rate, and exit (needs --play)\n"
            "  --music-toast           Show the \"now playing\" toast when a track starts (game default: off)\n"
@@ -214,6 +220,34 @@ ClientOptions parseOptions(int argc, const char* const* argv) {
             o.connect = nextValue(i, argc, argv);
         } else if (arg == "--play") {
             o.play = nextValue(i, argc, argv);
+        } else if (arg == "--speed-of-light") {
+            o.speedOfLight = std::stod(nextValue(i, argc, argv));
+        } else if (arg == "--beaming") {
+            o.beaming = std::stod(nextValue(i, argc, argv));
+        } else if (arg == "--relativity-log") {
+            o.relativityLog = std::filesystem::path(nextValue(i, argc, argv));
+        } else if (arg == "--mob-probe") {
+            const std::string v = nextValue(i, argc, argv);
+            const auto colon = v.find(':');
+            if (colon == std::string::npos) throw std::invalid_argument("--mob-probe expects TYPE:X,Y,Z,VX,VY,VZ, got " + v);
+            ClientOptions::MobProbe probe;
+            probe.type = v.substr(0, colon);
+            std::stringstream numbers(v.substr(colon + 1));
+            for (std::size_t k = 0; k < 6; ++k) {
+                std::string number;
+                if (!std::getline(numbers, number, ',')) throw std::invalid_argument("--mob-probe expects TYPE:X,Y,Z,VX,VY,VZ, got " + v);
+                (k < 3 ? probe.position[k] : probe.velocity[k - 3]) = std::stod(number);
+            }
+            o.mobProbes.push_back(probe);
+        } else if (arg == "--world-type") {
+            o.worldType = nextValue(i, argc, argv);
+        } else if (arg == "--world-seed") {
+            o.worldSeed = nextValue(i, argc, argv);
+        } else if (arg == "--gamerule") {
+            const std::string v = nextValue(i, argc, argv);
+            const auto equals = v.find('=');
+            if (equals == std::string::npos) throw std::invalid_argument("--gamerule expects NAME=VALUE, got " + v);
+            o.worldRules[v.substr(0, equals)] = v.substr(equals + 1);
         } else if (arg == "--new-world") {
             o.newWorld = true;
         } else if (arg == "--cam") {

@@ -1008,6 +1008,7 @@ void DeleteSync(GLsync) {}
 void BindBufferBase(GLenum, GLuint, GLuint) {}
 void MemoryBarrier(GLbitfield) {}
 void DispatchCompute(GLuint, GLuint, GLuint) {}
+void PatchParameteri(GLenum, GLint) {}
 void DispatchComputeIndirect(GLintptr) {}
 void DrawBuffers(GLsizei, const GLenum*) {}
 void BlitFramebuffer(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum) {}

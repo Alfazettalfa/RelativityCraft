@@ -93,6 +93,10 @@ inline constexpr GLenum RGBA16F = 0x881A;
 inline constexpr GLenum STATIC_DRAW = 0x88E4;
 inline constexpr GLenum STREAM_DRAW = 0x88E0;
 inline constexpr GLenum TRIANGLES = 0x0004;
+inline constexpr GLenum PATCHES = 0x000E;
+inline constexpr GLenum PATCH_VERTICES = 0x8E72;
+inline constexpr GLenum TESS_EVALUATION_SHADER = 0x8E87;
+inline constexpr GLenum TESS_CONTROL_SHADER = 0x8E88;
 inline constexpr GLenum VERTEX_SHADER = 0x8B31;
 inline constexpr GLenum FRAGMENT_SHADER = 0x8B30;
 inline constexpr GLenum COMPILE_STATUS = 0x8B81;
@@ -259,6 +263,7 @@ FALCON_GL_FUNCTIONS(FALCON_GL_DECLARE)
     X(GLenum, ClientWaitSync, (GLsync, GLbitfield, GLuint64)) \
     X(void, DeleteSync, (GLsync)) \
     X(void, DispatchCompute, (GLuint, GLuint, GLuint)) \
+    X(void, PatchParameteri, (GLenum, GLint)) \
     X(void, MemoryBarrier, (GLbitfield))
 #define FALCON_GL_DECLARE_OPTIONAL(ret, name, args) \
     using PFN_##name = ret(APIENTRY*) args;         \

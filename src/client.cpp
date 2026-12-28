@@ -1,6 +1,8 @@
 #include "falcon/platform/system_info.hpp"
 #include "falcon/game/options_video_screens.hpp"
 #include "falcon/client.hpp"
+#include "falcon/util/relativity.hpp"
+#include "falcon/world/new_world.hpp"
 #include "falcon/util/log.hpp"
 #include "client_internal.hpp"
 
@@ -367,6 +369,15 @@ int Client::run() {
     OptionsFile optionsFile = OptionsFile::load(optionsPath);
     GameOptions gameOptions;
     gameOptions.load(optionsFile);
+    relativity::setSpeedOfLight(options_.speedOfLight.value_or(gameOptions.speedOfLight));
+    relativity::setBeaming(options_.beaming.value_or(gameOptions.relativisticBeaming));
+    if (relativity::enabled()) {
+        falcon::log::line("relativity: the speed of light is %.3f blocks a second, beaming %.2f\n", relativity::speedOfLight(), relativity::beaming());
+        if (options_.graphicsApi.value_or(gameOptions.graphicsApi) != GraphicsApi::OpenGL) {  // (its shaders are written for OpenGL alone)
+            falcon::log::line("relativity needs OpenGL: using it for this run\n");
+            options_.graphicsApi = GraphicsApi::OpenGL;
+        }
+    }
     // The first start on a modest PC begins with the Fast preset. Settings that were saved are never touched, and neither are automated runs.
     if (persistOptions && !options_.capturePath && !optionsFile.contains("renderDistance") &&
         isModestPc(systemInfo().logicalProcessors, systemInfo().totalMemory)) {
@@ -431,6 +442,8 @@ int Client::run() {
     // A recorded run is on a clock of its own (see --record): every frame lives exactly 1/--record-fps, so the frames put
     // together at that rate are the world at real speed, and the same command makes the same frames again.
     CameraPath cameraPath;
+    std::optional<double> pathStart;  // the world's time when the recording began
+    bool probesOut = false;
     if (options_.cameraPath) {
         std::string why;
         if (!cameraPath.load(*options_.cameraPath, why)) {
@@ -862,6 +875,22 @@ int Client::run() {
     double ignoreInputUntilMillis = 0.0;
     services.startWorld = [&worldToStart](const std::string& folder) { worldToStart = folder; };
     services.quitWorld = [&quitWorldRequested] { quitWorldRequested = true; };
+    std::optional<double> lightOfNextWorld;  // relativity was turned on or off: from when the world that is open has gone
+    services.setSpeedOfLight = [&](double speed) -> std::string {
+        gameOptions.speedOfLight = speed;
+        options_.speedOfLight.reset();
+        saveOptions();
+        if (session == nullptr || (speed > 0.0) == relativity::enabled()) {
+            relativity::setSpeedOfLight(speed);
+            return {};
+        }
+        if (speed > 0.0 && services.graphicsApi != GraphicsApi::OpenGL) return "Relativity needs OpenGL: it is on from the next start of the game";
+        lightOfNextWorld = speed;
+        if (session->isRemote()) return "It changes when you leave this server";
+        quitWorldRequested = true;
+        worldToStart = session->worldFolder();
+        return {};
+    };
     services.joinServer = [&serverToJoin](const std::string& address) { serverToJoin = address; };
     std::optional<std::pair<std::string, std::string>> disconnected;  // a server session that ended: the title (a language key) and the reason, shown once the world is gone
     std::vector<std::unique_ptr<Screen>> screens;  // [0] is the main menu; others open on top
@@ -1121,7 +1150,9 @@ int Client::run() {
         if (options_.recordPath && !recording && session != nullptr && session->ready() &&
             dynamic_cast<InGameScreen*>(screens.back().get()) != nullptr) {
             if (recordSettledAt < 0.0) recordSettledAt = realMillis;
-            if (realMillis - recordSettledAt >= options_.recordAfterSeconds * 1000.0) {
+            // (while light is slow the world itself has to have run that long, or what was built for the recording is not to be seen yet)
+            const bool lightCame = !relativity::enabled() || session == nullptr || session->worldSeconds() >= options_.recordAfterSeconds;
+            if (realMillis - recordSettledAt >= options_.recordAfterSeconds * 1000.0 && lightCame) {
                 recording = true;
                 falcon::log::line("recording %lld frames at %d a second (%.2f s)\n", recordTotal, options_.recordFps,
                                   static_cast<double>(recordTotal) * recordFrameMillis / 1000.0);
@@ -1216,6 +1247,8 @@ int Client::run() {
             while (screens.size() > 1) screens.pop_back();
             services.session = nullptr;
             session.reset();
+            if (lightOfNextWorld) relativity::setSpeedOfLight(*lightOfNextWorld);
+            lightOfNextWorld.reset();
             music.setSituation(MusicManager::Situation::Menu);
             window.setCursorCaptured(false);
             trimWorkingSet();
@@ -1273,6 +1306,10 @@ int Client::run() {
                 // A scripted run (--capture) has no menu to make a world in, so it makes one here, the same way Create New World does.
                 NewWorldSettings settings;
                 settings.name = folder;
+                settings.seedText = options_.worldSeed;
+                for (const auto& [rule, value] : options_.worldRules) settings.gameRules[rule] = value;
+                if (options_.worldType == "flat") settings.type = NewWorldType::Superflat;
+                if (options_.worldType == "amplified") settings.type = NewWorldType::Amplified;
                 std::string error;
                 const std::int64_t madeAtMillis = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
                 if (!createWorldFolder(gameDir / "saves", folder, settings, 0, madeAtMillis, error)) {
@@ -1296,6 +1333,8 @@ int Client::run() {
                         const auto& c = *options_.camera;
                         session->teleport(c[0], c[1], c[2], static_cast<float>(c[3]), static_cast<float>(c[4]));
                     }
+                    session->setExact(options_.recordPath.has_value());
+                    if (options_.relativityLog && !session->openRelativityLog(*options_.relativityLog)) falcon::log::line("--relativity-log: cannot write the file\n");
                     if (options_.benchmark) session->startBenchmark(*options_.benchmark);
                     if (options_.lodBench) session->startLodBenchmark(*options_.lodBench);
                     if (options_.fpsTest) {  // --fps-test: the Highest FPS Test, from the command line, over a world
@@ -1462,7 +1501,21 @@ int Client::run() {
         if (session != nullptr && !cameraPath.empty()) {
             // --cam-path: the pinned camera is put on the path every frame, so the picture is the path's and not a player's. Before
             // the recording starts it holds the first key (--cam's pose until then is the shot's first frame either way).
-            const std::array<double, 5> pose = cameraPath.sample(recording ? millis / 1000.0 : 0.0);
+            // The path is laid out in the world's time. That is the recording's own, except under relativity, where the camera's clock is the slow one.
+            if (recording && !pathStart) pathStart = session->worldSeconds();
+            const double pathSeconds = !recording ? 0.0 : relativity::enabled() ? session->worldSeconds() - *pathStart : millis / 1000.0;
+            const std::array<double, 5> pose = cameraPath.sample(pathSeconds);
+            if (relativity::enabled() && recording) {
+                constexpr double kStep = 1.0e-3;
+                const std::array<double, 5> after = cameraPath.sample(pathSeconds + kStep);
+                session->setPathVelocity(std::array<double, 3>{(after[0] - pose[0]) / kStep, (after[1] - pose[1]) / kStep, (after[2] - pose[2]) / kStep});
+            }
+            if (recording && !probesOut) {
+                probesOut = true;
+                for (const ClientOptions::MobProbe& probe : options_.mobProbes) {
+                    if (!session->addMobProbe(probe.type, probe.position, probe.velocity)) falcon::log::line("--mob-probe: no mob called %s\n", probe.type.c_str());
+                }
+            }
             session->teleport(pose[0], pose[1], pose[2], static_cast<float>(pose[3]), static_cast<float>(pose[4]));
             if (recording && recordWritten % options_.recordFps == 0) {
                 const Player& p = session->player();
@@ -1637,14 +1690,17 @@ int Client::run() {
             pendingWeather.reset();
         }
         if (session != nullptr && session->ready() && !pendingEdits.empty()) {  // --edit
-            for (const std::string& edit : pendingEdits) {
+            std::erase_if(pendingEdits, [&](const std::string& edit) {
+                const auto at = edit.find('@');  // (X,Y,Z,BLOCK@SECONDS: when its time comes, on the clock of the other scripted things)
+                if (at != std::string::npos && scriptedMillis < std::atof(edit.c_str() + at + 1) * 1000.0) return false;
                 int x = 0, y = 0, z = 0;
                 char name[64] = {};
-                if (std::sscanf(edit.c_str(), "%d,%d,%d,%63s", &x, &y, &z, name) == 4) {
+                if (std::sscanf(edit.substr(0, at).c_str(), "%d,%d,%d,%63s", &x, &y, &z, name) == 4) {
+                    if (!session->isLoaded(x, z)) return false;  // (its chunk is still on its way)
                     if (const auto block = blockRegistry().parse(name)) session->setBlock(x, y, z, *block);
                 }
-            }
-            pendingEdits.clear();
+                return true;
+            });
         }
         // A shader pack draws the world into an off-screen picture (colour and depth) and puts that
         // picture on the window through its one full-screen pass; the HUD, the menus and every other

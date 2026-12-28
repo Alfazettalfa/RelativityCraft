@@ -1,6 +1,8 @@
 #include "falcon/render/world_renderer.hpp"
 #include "world_renderer_internal.hpp"
 
+#include "falcon/util/relativity.hpp"
+
 #include "falcon/world/block_outlines.hpp"
 #include "falcon/world/block_position.hpp"
 
@@ -33,8 +35,8 @@ void WorldRenderer::meshNow(const SectionKey& key) {
     if (key.y < 0 || key.y >= kSectionCount || level_.chunk(pos) == nullptr || !neighborsLit(pos)) return;
     editRemesh_.erase(key);  // (this is the newest mesh of the section: a worker's older one is dropped by its generation)
     MeshResult result{key, stampOf(pos), {}, 0, 0, 0, ++meshGen_[key], {}, {}, kVisibilityOpen, {}};
-    if (level_.chunk(pos)->sections[static_cast<std::size_t>(key.y)]) {
-        SectionMesh mesh = meshSection(snapshotNeighborhood(level_, key.x, key.y, key.z), models_, key.x * 16, kMinY + key.y * 16, key.z * 16, smoothLighting_, cutoutLeaves_, iris_ == nullptr);
+    if (!seenEmpty(key)) {
+        SectionMesh mesh = meshSection(seenNeighborhood(key), models_, key.x * 16, kMinY + key.y * 16, key.z * 16, smoothLighting_, cutoutLeaves_, iris_ == nullptr && !relativity::enabled());
         result.visibility = mesh.visibility;
         packMesh(result, std::move(mesh));
     }
@@ -46,7 +48,7 @@ void WorldRenderer::meshLater(const SectionKey& key) {
     const ChunkPos pos{key.x, key.z};
     if (key.y < 0 || key.y >= kSectionCount || level_.chunk(pos) == nullptr || !neighborsLit(pos)) return;
     // A section with nothing in it any more is a cheap, empty mesh (and the worker's mesher is only given sections that have something): do it here.
-    if (!level_.chunk(pos)->sections[static_cast<std::size_t>(key.y)]) {
+    if (seenEmpty(key)) {
         meshNow(key);
         return;
     }
@@ -94,6 +96,21 @@ bool WorldRenderer::setBlock(int x, int y, int z, Block block) {
     if (lz == 15) touched.push_back({cx, cz + 1, sy});
     if (ly == 0) touched.push_back({cx, cz, sy - 1});
     if (ly == 15) touched.push_back({cx, cz, sy + 1});
+    const bool unseen = keepUnseen(x, y, z, previous);  // (slow light: the old block is still seen, and so are the meshes there are)
+    if (unseen) {
+        for (const SectionKey& k : touched) {  // (a section that had nothing in it has something now: it counts as made, and its mesh comes with the light)
+            if (k.y >= 0 && k.y < kSectionCount && level_.chunk({k.x, k.z}) != nullptr && neighborsLit({k.x, k.z})) meshRequested_.insert(k);
+        }
+        touched.clear();
+    }
+    if (lightChanges && slowLight_ > 0.0 && (batchDepth_ == 0 || batchFront_ != slowClock_)) {  // (all of a batch happens at once: one front for it)
+        batchFront_ = batchDepth_ > 0 ? slowClock_ : -1.0;
+        std::vector<ChunkPos> reached;
+        for (int dz = -1; dz <= 1; ++dz) {
+            for (int dx = -1; dx <= 1; ++dx) reached.push_back({cx + dx, cz + dz});
+        }
+        keepSeenLight(reached, x + 0.5, y + 0.5, z + 0.5);
+    }
     for (const SectionKey& k : touched) ++editStamps_[{k.x, k.z}];  // any mesh still being made from older data is stale
     if (batchDepth_ > 0) {  // (see beginBatch: the meshes and the light wait for the end of the batch)
         for (const SectionKey& k : touched) {

@@ -115,6 +115,10 @@ void GameOptions::save(OptionsFile& f) const {
     f.set("textureFiltering", static_cast<int>(textureFiltering));
     f.set("maxAnisotropyBit", maxAnisotropyBit);
     f.set("weatherRadius", weatherRadius);
+    f.set("speed_of_light", speedOfLight);
+    f.set("relativistic_beaming", relativisticBeaming);
+    f.set("relativity_coast", relativityCoast);
+    f.set("relativity_hud", relativityHud);
     f.set("lodsEnabled", lodsEnabled);
     f.set("lodChunkRadius", lodChunkRadius);
     f.set("lodDetail", lodDetail);
@@ -256,6 +260,10 @@ void GameOptions::load(const OptionsFile& f) {
     textureFiltering = readEnum(f, "textureFiltering", textureFiltering, 3);
     maxAnisotropyBit = std::clamp(f.getInt("maxAnisotropyBit", maxAnisotropyBit), 1, 3);
     weatherRadius = std::clamp(f.getInt("weatherRadius", weatherRadius), 3, 10);
+    speedOfLight = std::max(0.0, f.getDouble("speed_of_light", speedOfLight));
+    relativisticBeaming = std::clamp(f.getDouble("relativistic_beaming", relativisticBeaming), 0.0, 1.0);
+    relativityCoast = f.getBool("relativity_coast", relativityCoast);
+    relativityHud = f.getBool("relativity_hud", relativityHud);
     lodsEnabled = f.getBool("lodsEnabled", lodsEnabled);
     lodChunkRadius = std::clamp(f.getInt("lodChunkRadius", lodChunkRadius), kLodMinChunks, kLodMaxChunks);
     lodDetail = std::clamp(f.getInt("lodDetail", lodDetail), 0, 2);

@@ -78,6 +78,7 @@ public:
 
     bool onGround = false;
     bool flying = false;     // creative flight (abilities.flying)
+    bool coasting = false;   // ... without the drag of the air: pushes add up (relativity's rocket)
     bool canFly = false;     // abilities.mayfly: creative and spectator
     bool spectator = false;  // no collision, always flying
     bool inWater = false;    // the body touches water
@@ -86,6 +87,9 @@ public:
     bool horizontalCollision = false;
     bool verticalCollision = false;
     double fallDistance = 0.0;
+    // vx, vy and vz are gamma times the speed over the ground (momentum over mass), so pushes add to them without a limit. This is the speed itself, in
+    // blocks a tick, as the last move had it (0 on an axis that something blocked). The same thing while relativity is off.
+    std::array<double, 3> coordinateVelocity{};
     int foodLevel = 20;      // below 7 the player cannot start to sprint (survival will drive this later)
     bool usingItem = false;  // holding a use-key item: input slows to useItemSpeedMultiplier and sprint cannot start
     float useItemSpeedMultiplier = 0.2f;

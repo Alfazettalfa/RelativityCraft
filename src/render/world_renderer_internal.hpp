@@ -21,7 +21,7 @@ inline bool optionOff(const char* name) { return std::getenv(name) != nullptr; }
 // the shared list is drawn from its start, which is the same thing one draw at a time.
 inline void drawArenaElements(gl::GLsizei count, gl::GLint baseVertex, gl::GLuint vertexBuffer) {
     if (gl::DrawElementsBaseVertex != nullptr) {
-        gl::DrawElementsBaseVertex(gl::TRIANGLES, count, gl::UNSIGNED_INT, nullptr, baseVertex);
+        gl::DrawElementsBaseVertex(terrainPrimitive(), count, gl::UNSIGNED_INT, nullptr, baseVertex);
         return;
     }
     gl::BindBuffer(gl::ARRAY_BUFFER, vertexBuffer);
@@ -35,7 +35,7 @@ inline void drawArenaElements(gl::GLsizei count, gl::GLint baseVertex, gl::GLuin
     gl::VertexAttribPointer(4, 1, gl::SHORT, 0, sizeof(MeshVertex), at(6));
     gl::VertexAttribPointer(5, 1, gl::UNSIGNED_BYTE, 1, sizeof(MeshVertex), at(18));
     gl::VertexAttribPointer(6, 1, gl::UNSIGNED_BYTE, 0, sizeof(MeshVertex), at(19));
-    gl::DrawElements(gl::TRIANGLES, count, gl::UNSIGNED_INT, nullptr);
+    gl::DrawElements(terrainPrimitive(), count, gl::UNSIGNED_INT, nullptr);
 }
 
 // The attribute layout of a MeshVertex for the vertex array and array buffer that are bound.

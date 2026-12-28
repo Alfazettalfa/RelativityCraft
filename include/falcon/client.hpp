@@ -4,6 +4,7 @@
 
 #include <array>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -136,7 +137,18 @@ struct ClientOptions {
     std::optional<int> lodBench;                       // --lod-bench <chunks>: time making every LOD tile of that radius, print, exit
     std::optional<double> holdLoading;                 // --hold-loading <s>: keep the "Loading terrain..." screen up at least this long
     bool captureLoading = false;                       // --capture-loading: capture without waiting for the world (the loading screen)
-    std::vector<std::string> edits;                    // --edit X,Y,Z,BLOCK (repeatable): change a block once the world is ready
+    std::optional<double> speedOfLight;                // --speed-of-light <blocks/s>: relativity, for this run (0: off)
+    std::optional<double> beaming;                     // --beaming <0..1>: how much of the Doppler effect's brightness is shown
+    std::optional<std::filesystem::path> relativityLog;  // --relativity-log <file>: every frame's clocks, velocity and mobs, a line of JSON each
+    struct MobProbe {
+        std::string type;
+        std::array<double, 3> position{}, velocity{};
+    };
+    std::vector<MobProbe> mobProbes;                   // --mob-probe TYPE:X,Y,Z,VX,VY,VZ (repeatable): a mob that flies straight on, for measuring
+    std::string worldType;                             // --world-type flat|amplified: the world --new-world makes
+    std::string worldSeed;                             // --world-seed <n>: ... and its seed
+    std::map<std::string, std::string> worldRules;     // --gamerule NAME=VALUE (repeatable): ... and its game rules
+    std::vector<std::string> edits;                    // --edit X,Y,Z,BLOCK[@SECONDS] (repeatable): change a block once the world is ready, or that much later
     bool background = false;                           // --background: hidden, unfocused window
     std::optional<GraphicsApi> graphicsApi;            // --graphics-api opengl|vulkan: for this run, instead of the Graphics API setting
     bool memReport = false;                            // --mem-report: print RAM use after each loading step

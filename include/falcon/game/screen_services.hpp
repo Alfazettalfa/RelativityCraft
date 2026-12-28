@@ -76,6 +76,9 @@ struct ScreenServices {
     std::shared_ptr<wasm::ModHost> wasmMods;
     // A plain text file of the resources ("minecraft:texts/end.txt"), empty when it is not there: the end credits read it.
     std::function<std::string(const std::string&)> assetText;
+    // How fast light goes, in blocks a second (0: relativity is off), kept in the options. Between two speeds it changes at once; to turn relativity on or
+    // off the world is left and opened again, since other programs draw it then. Returns what the player should be told, if anything.
+    std::function<std::string(double blocksPerSecond)> setSpeedOfLight;
 };
 
 // A button handler that opens screen T on top of the current one (T's constructor takes the

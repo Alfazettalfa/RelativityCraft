@@ -16,6 +16,7 @@ extern int g_logicFailures;
 void testDayCycle();
 void testSelectors();  // (test_logic_commands.cpp)
 void testMobPath();
+void testRelativity();  // (test_logic_relativity.cpp)
 void testMobMovement();
 void testMobFloats();
 void testMobSpawning();

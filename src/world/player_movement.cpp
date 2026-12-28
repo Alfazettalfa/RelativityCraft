@@ -268,7 +268,7 @@ bool Player::tryToStartFallFlying() {
 void Player::travelInAir(Vec3 input) {
     const BlockRegistry& registry = blockRegistry();
     const BlockPos below = getOnPos(0.500001f);
-    const float friction = onGround ? computeModifiedFriction(registry.state(blockAt(below.x, below.y, below.z)).friction, static_cast<float>(attributes.frictionModifier)) : 1.0f;
+    const float friction = onGround && !(flying && coasting) ? computeModifiedFriction(registry.state(blockAt(below.x, below.y, below.z)).friction, static_cast<float>(attributes.frictionModifier)) : 1.0f;
     const Vec3 v = handleRelativeFrictionAndCalculateMovement(input, friction);
     double ny = v.y;
     // LivingEntity.getEffectiveGravity: slow falling makes the fall a hundredth of the usual, so the body drifts down.
@@ -281,7 +281,7 @@ void Player::travelInAir(Vec3 input) {
         ny = 0.0;
     }
     const float airDragModifier = static_cast<float>(attributes.airDragModifier);
-    const float airDrag = computeModifiedFriction(0.91f, airDragModifier);
+    const float airDrag = flying && coasting ? 1.0f : computeModifiedFriction(0.91f, airDragModifier);
     const float horizontal = friction * airDrag;
     const float vertical = computeModifiedFriction(0.98f, airDragModifier);
     vx = v.x * static_cast<double>(horizontal);
@@ -383,7 +383,7 @@ void Player::travel(Vec3 input) {
     if (flying) {
         const double savedY = vy;
         livingTravel(input);
-        vy = savedY * 0.6;
+        vy = coasting ? savedY : savedY * 0.6;
     } else {
         livingTravel(input);
     }

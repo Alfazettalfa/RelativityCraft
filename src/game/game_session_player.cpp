@@ -1,4 +1,5 @@
 #include "falcon/game/game_session.hpp"
+#include "falcon/util/relativity.hpp"
 #include "falcon/world/cauldron.hpp"
 #include "falcon/util/log.hpp"
 #include "game_session_internal.hpp"
@@ -72,6 +73,7 @@ void GameSession::beginSleep(int x, int y, int z) {
 void GameSession::tickPlayer(double seconds, bool steering) {
     // /tick rate: how many ticks a second the world runs at (the game's own fixed 20 until the command says otherwise).
     const double tickSeconds = 1.0 / std::max(1.0, tickRate_);
+    seconds = worldSecondsFor(affordable(std::max(seconds, 0.0)));  // (`seconds` are the player's: the world's are more while the player moves near the speed of light)
     tickAccumulator_ += std::max(seconds, 0.0);
     int due = static_cast<int>(tickAccumulator_ / tickSeconds);
     tickAccumulator_ -= due * tickSeconds;
@@ -90,12 +92,23 @@ void GameSession::tickPlayer(double seconds, bool steering) {
     if (steering && services_.options.toggleSprint && !input.forward) sprintLatched_ = false;  // stopping ends a toggled sprint
     // The game's own catch-up limit, on a server too: see kMaxTicksPerFrame (the server resets its one-position-a-tick count on
     // client_tick_end, which goes out after every tick here).
-    for (int i = 0; i < std::min(due, kMaxTicksPerFrame); ++i) {
+    // (While light is slow a frame of the player's time may be many ticks of the world's, and they are all owed: affordable() has seen to it that they are
+    // not more than the PC can do.)
+    const int catchUp = relativity::enabled() && !remote_ ? due : kMaxTicksPerFrame;
+    const auto ticksStarted = std::chrono::steady_clock::now();
+    player_.coasting = services_.options.relativityCoast;
+    for (int i = 0; i < std::min(due, catchUp); ++i) {
         if (remote_) remote_->releaseActions();  // (what the clicks and keys since the last tick sent: before this tick's movement)
         // ItemInHandRenderer.tick belongs to the game tick: its two heights are drawn between on that tick's partialTick_. A second accumulator of its own
         // (tickHud) fell out of step on a server, which ticks the player while the world loads, and the hand then jumped back and forth whenever it moved.
-        hand_.tick(inventory_.selectedItem(), inventory_.offhand(), player_.yaw, player_.pitch);
-        playerAgeTicks_ += 1.0;
+        const bool lived = advancePlayerClock();  // (what the player's body does goes by the player's own clock)
+        ++worldTicks_;
+        if (relativity::enabled()) {
+            renderer_.setSlowClock(static_cast<double>(worldTicks_) / 20.0);
+            particles_.setLight(player_.eye(), relativity::speedOfLight() / 20.0);
+        }
+        if (lived) hand_.tick(inventory_.selectedItem(), inventory_.offhand(), player_.yaw, player_.pitch);
+        if (lived) playerAgeTicks_ += 1.0;
         for (int slot = 0; slot < inventory_.size(); ++slot) {
             ItemStack& stack = inventory_.item(slot);
             if (stack.popTime > 0) --stack.popTime;
@@ -187,7 +200,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
                 tickRiding(input);
             } else {
                 if (ridingEntity_ >= 0 || boat_) leaveVehicle();
-                tickUsingItem();
+                if (lived) tickUsingItem();
                 player_.usingItem = usingItem_;
                 player_.gliderEquipped = gliderUsable();
                 // What the worn armour adds to the body this tick. The data files are only opened when something worn is enchanted; the
@@ -275,25 +288,26 @@ void GameSession::tickPlayer(double seconds, bool steering) {
                 tickStatistics(jumpedThisTick);
             }
         }
+        noteVelocity();
         for (ItemPickup& pickup : pickups_) pickup.tick(pickupTarget(pickup.target).value_or(pickup.pos));
         std::erase_if(pickups_, [](const ItemPickup& pickup) { return pickup.age >= ItemPickup::kLifetime; });
         if (ready_ && !pinnedPose_ && !sleeping_) pickUpItems();
-        tickHealth();
+        if (lived) tickHealth();
         // Player.baseTick: the attack cooldown ticks up every tick, whatever the player is doing and whoever is around. Falcon used to
         // count it in tickMobs, which a server's world never runs, so on a server the attack indicator never filled.
-        ++sinceAttack_;
+        if (lived) ++sinceAttack_;
         // Player.turtleHelmetTick: a turtle shell worn above water gives ten seconds of water breathing to dive with.
         if (!remote_ && !dead_ && !player_.isUnderWater()) {
             const ItemStack& helmet = inventory_.item(Inventory::kHead);
             if (!helmet.isEmpty() && helmet.type().name == "turtle_helmet") addEffect("water_breathing", 200, 0, true, false);
         }
-        tickAir();
-        tickBurning();
+        if (lived) tickAir();
+        if (lived) tickBurning();
         tickContact();
-        tickFreezing();
+        if (lived) tickFreezing();
         tickOreStep();
         tickBubbleColumn();
-        tickEffects();
+        if (lived) tickEffects();
         if (ready_ && !remote_) itemEntities_.tick(renderer_.level(), [this](int cx, int cz) { return renderer_.isChunkRendered(cx, cz); });  // (on a server the items are the server's: pumpRemote puts them there)
         if (ready_) tickDisplays();  // (a display is the client's own: a server's display entities come with its entities, and mods spawn theirs here)
         if (ready_ && !remote_) tickModEntities();  // (the entities a mod summoned: theirs to move, the world's to stop and to hurt)
@@ -339,11 +353,16 @@ void GameSession::tickPlayer(double seconds, bool steering) {
             emitters_.tick(particles_);
             particles_.tick(&renderer_.level());
         }
+        recordTrails();
         if (ready_) tickMods();
         // the end-of-tick packet goes out at the end of the tick, after the level has ticked, not with
         // the movement (which is sent before the level ticks). It is not held back until the world has
         // loaded, as the movement is.
         if (remote_ && remote_->inPlay()) remote_->sendTickEnd();
+    }
+    if (const int done = std::min(due, catchUp); done > 0) {
+        const double each = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ticksStarted).count() / done;
+        tickMillis_ += (each - tickMillis_) * std::min(1.0, 0.1 * done);
     }
     // Out of the world (below the void line) the void hurts a survival player (4 a tick, through any protection) until they die; anyone else
     // starts again at the spawn.

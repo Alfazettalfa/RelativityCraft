@@ -1,4 +1,5 @@
 #include "falcon/world/mob.hpp"
+#include "falcon/util/relativity.hpp"
 
 #include "falcon/render/mob_renderer.hpp"
 #include "falcon/util/log.hpp"
@@ -9,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <cstdlib>
 #include <limits>
 #include <string_view>
@@ -147,6 +149,11 @@ bool lineClear(const Level& level, double x0, double y0, double z0, double x1, d
 
 // Entity.move with a step up of 0.6 (maxUpStep): the way it can go, and where it ended.
 void moveBody(const Level& level, Mob& m, double dx, double dy, double dz, bool step) {
+    // (the velocity is gamma v: see relativity::coordinateFactor. The pull that only holds a standing mob down is no motion.)
+    const double factor = relativity::coordinateFactorPerTick(dx, m.onGround && dy < 0.0 ? 0.0 : dy, dz);
+    dx *= factor;
+    dy *= factor;
+    dz *= factor;
     const Aabb box = m.box();
     std::array<double, 3> actual = collideAabb(level, box, dx, dy, dz);
     // (Entity.move: a difference under 1.0E-5 is no collision, Mth.equal. A leftover sideways speed of a billionth, which the collision routine rounds away on the ground, was one before,
@@ -493,13 +500,19 @@ int Mobs::count(MobKind kind) const {
 
 int Mobs::remove(const std::function<bool(const Mob&)>& which) {
     const std::size_t before = mobs_.size();
-    mobs_.erase(std::remove_if(mobs_.begin(), mobs_.end(), which), mobs_.end());
+    std::erase_if(mobs_, [&](const Mob& m) {
+        if (!which(m)) return false;
+        remember(m);
+        return true;
+    });
     return static_cast<int>(before - mobs_.size());
 }
 
 void Mobs::clear() {
     mobs_.clear();
     shots_.clear();
+    trails_.clear();
+    playerTrail_.clear();
 }
 
 int Mobs::pick(const std::array<double, 3>& eye, const std::array<double, 3>& look, double maxDistance, double* distance) const {
@@ -550,6 +563,7 @@ void Mobs::push(int id, float strength, double towardX, double towardZ) {
 bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockback, bool byPlayer, bool bypassArmor) {
     Mob* m = find(id);
     if (m == nullptr || m->dead() || amount <= 0.0f) return false;
+    if (senses_ != nullptr && !senses_->lands(id)) return false;  // (it is no longer where the one that strikes sees it)
     const bool dragon = (m->species->traits & kMobDragon) != 0;
     if (dragon && m->dragonPhase == 9) return false;  // (EnderDragon.hurt: a dying dragon takes no more blows)
     // What it wears takes its share first (CombatRules.getDamageAfterAbsorb, in LivingEntity.actuallyHurt before the half second of invulnerability
@@ -982,6 +996,7 @@ struct MobBrain final : MobActs {
     float random() override { return mobs.random(); }
     int randomInt(int bound) override { return mobs.randomInt(bound); }
     void hurtPlayer(float amount, float knockback) override {
+        if (mobs.senses_ != nullptr && !mobs.senses_->landsOnPlayer()) return;  // (the player is no longer where it sees them)
         if (mobs.host_.hurtPlayer) mobs.host_.hurtPlayer(scaleForDifficulty(amount, in.difficulty), m.x, m.z, knockback);
     }
     void effectPlayer(const char* effect, int ticks, int amplifier) override {
@@ -1381,6 +1396,7 @@ struct MobBrain final : MobActs {
             const float weapon = held.isEmpty() ? 0.0f : held.type().attackDamageBonus;
             // (HoglinBase.throwTarget: a hoglin's blow throws far harder than a fist.)
             const float shove = std::string_view(sp().id) == "hoglin" ? 1.2f : 0.4f;
+            if (mobs.senses_ != nullptr && !mobs.senses_->landsOnPlayer()) return;  // (it struck at where it saw the player)
             const bool blocked = shielded();  // (asked first: the blow may break the shield)
             if (mobs.host_.hurtPlayer) mobs.host_.hurtPlayer(scaleForDifficulty(sp().attack + weapon, in.difficulty), m.x, m.z, shove);
             // doHurtTarget's extras: CaveSpider's poison (7 s on Normal, 15 s on Hard), Husk's hunger, WitherSkeleton's wither, and the flames a
@@ -1893,11 +1909,23 @@ void Mobs::addEffect(int id, const std::string& effect, int duration, int amplif
 
 void Mobs::tickMob(Mob& m, const MobTick& in) {
     const Level& level = *in.level;
+    // Its own clock: a mob that moved last tick has lived through less than a tick. While its clock has not come to the next tick, only its body goes on.
+    const double seconds = 20.0;
+    const double lived = m.properTicks;
+    m.properTicks += 1.0 / relativity::gammaOfVelocity({(m.x - m.xo) * seconds, m.onGround ? 0.0 : (m.y - m.yo) * seconds, (m.z - m.zo) * seconds}, relativity::speedOfLight());
     m.xo = m.x;
     m.yo = m.y;
     m.zo = m.z;
     m.yawo = m.yaw;
+    if (relativity::enabled() && std::floor(m.properTicks + 1.0e-9) <= std::floor(lived + 1.0e-9)) {
+        moveMob(m, in);
+        return;
+    }
     ++m.age;
+    if (m.probe) {
+        moveMob(m, in);
+        return;
+    }
     if (m.hurtTime > 0) --m.hurtTime;
     if (m.invulnerable > 0) --m.invulnerable;
     if (!m.effects.empty() && !m.dead()) {
@@ -1961,7 +1989,9 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         }
         m.moveSpeed = 0.0f;
     } else {
-        MobBrain brain(*this, m, in);
+        std::optional<MobSenses> senses(std::in_place, *this, m, in);  // (near the speed of light it sees the others where they were)
+        std::optional<MobBrain> thinks(std::in_place, *this, m, senses->tick());
+        MobBrain& brain = *thinks;
         m.moveSpeed = 0.0f;
         m.wantsJump = false;
         if (m.mount.ridden && !m.tamed && isHorseKind(sp.id) && buckRider(m)) m.panic = std::max(m.panic, 2);  // (it runs about to be rid of them)
@@ -1975,6 +2005,8 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         else if ((sp.traits & kMobDragon) != 0) brain.dragon();
         else if (flies) brain.flyer();
         else brain.hostile();
+        thinks.reset();
+        senses.reset();
         // Creeper: the fuse swells or calms; at 30 (a second and a half) it goes off. Creeper.explodeCreeper: power 3, and Explosion's hurt for the player and the mobs alike
         // ((impact² + impact) / 2 * 7 * power + 1 at the middle of the blast, nothing past six blocks); only the blocks themselves are held back by mobGriefing.
         if ((sp.traits & kMobCreeper) != 0) {
@@ -2162,12 +2194,29 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         }
     }
 
+    moveMob(m, in);
+    if (m.trader) tickVillager(m, in);
+}
+
+void Mobs::moveMob(Mob& m, const MobTick& in) {
+    if (m.probe) {
+        m.x += (*m.probe)[0];
+        m.y += (*m.probe)[1];
+        m.z += (*m.probe)[2];
+        return;
+    }
+    const Level& level = *in.level;
+    const BlockRegistry& registry = blockRegistry();
+    const MobSpecies& sp = *m.species;
+    const bool flies = (sp.traits & kMobFlies) != 0;
+    const bool monster = sp.kind == MobKind::Hostile || std::string_view(sp.id) == "piglin" || std::string_view(sp.id) == "zombified_piglin";
+    const double factor = relativity::coordinateFactorPerTick(m.vx, m.vy, m.vz);  // (for what flies through the blocks: moveBody has its own)
     // ---- motion ----
     if ((sp.traits & kMobDragon) != 0) {  // (it flies through the blocks it meets; the dying one hangs there)
         if (m.dead()) m.vx = m.vy = m.vz = 0.0;
-        m.x += m.vx;
-        m.y += m.vy;
-        m.z += m.vz;
+        m.x += m.vx * factor;
+        m.y += m.vy * factor;
+        m.z += m.vz * factor;
     } else if ((sp.traits & kMobRooted) != 0) {
         m.vx = m.vy = m.vz = 0.0;
     } else if ((sp.traits & kMobSwims) != 0 && m.inWater) {  // (the brain sets the velocity: the water only slows it)
@@ -2177,9 +2226,9 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         m.vz *= 0.9;
         m.fallDistance = 0.0;
     } else if ((sp.traits & kMobNoClip) != 0 && !m.dead()) {
-        m.x += m.vx;
-        m.y += m.vy;
-        m.z += m.vz;
+        m.x += m.vx * factor;
+        m.y += m.vy * factor;
+        m.z += m.vz * factor;
         m.vx *= 0.91;
         m.vy *= 0.91;
         m.vz *= 0.91;
@@ -2284,8 +2333,6 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
             if (host_.sound) host_.sound(std::string("entity.") + sp.id + ".step", m.x, m.y, m.z, 0.15f, 1.0f, sp.kind != MobKind::Passive);
         }
     }
-
-    if (m.trader) tickVillager(m, in);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -2700,6 +2747,7 @@ void Mobs::tick(const MobTick& in) {
     ++tickCount_;
     pathBudget_ = 3;
     playerAt_ = {in.player[0], in.player[2]};
+    if (relativity::enabled()) sensed_ = in;
     openTestPack(in);
     for (Mob& m : mobs_) m.jockeyed = false;
     for (const Mob& rider : mobs_) {
@@ -2736,13 +2784,9 @@ void Mobs::tick(const MobTick& in) {
     finishBirths();  // (Animal.spawnChildFromBreeding's baby: a new mob goes in once every one of them has thought this tick)
     tickShots(in);
     despawn(in);
-    mobs_.erase(std::remove_if(mobs_.begin(), mobs_.end(), [](const Mob& m) { return m.dead() && m.deathTime >= ((m.species->traits & kMobDragon) != 0 ? 200 : 20); }), mobs_.end());
+    remove([](const Mob& m) { return m.dead() && m.deathTime >= ((m.species->traits & kMobDragon) != 0 ? 200 : 20); });
     if (in.difficulty == 0) {  // peaceful: the hostile ones are gone (not the Ender Dragon or its crystals: the boss fight is not a natural monster)
-        mobs_.erase(std::remove_if(mobs_.begin(), mobs_.end(),
-                                   [](const Mob& m) {
-                                       return m.species->kind == MobKind::Hostile && (m.species->traits & (kMobDragon | kMobCrystal)) == 0;
-                                   }),
-                    mobs_.end());
+        remove([](const Mob& m) { return m.species->kind == MobKind::Hostile && (m.species->traits & (kMobDragon | kMobCrystal)) == 0; });
     }
     naturalSpawning(in);
     populateChunks(in);

@@ -5,6 +5,7 @@
 #include "falcon/util/distance_sort.hpp"
 #include "falcon/util/facing_runs.hpp"
 #include "falcon/util/log.hpp"
+#include "falcon/util/relativity.hpp"
 #include "world_renderer_internal.hpp"
 
 #include "falcon/world/block_outlines.hpp"
@@ -680,7 +681,7 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
         upload(gl::ARRAY_BUFFER, offsetBuffer_, offsetBufferCapacity_, commandOffsets_.data(), commandOffsets_.size() * sizeof(float));
         const auto drawRange = [&](std::size_t begin, std::size_t end) {
             if (end <= begin) return;
-            gl::MultiDrawElementsIndirect(gl::TRIANGLES, gl::UNSIGNED_INT, reinterpret_cast<const void*>(begin * sizeof(IndirectCommand)), static_cast<gl::GLsizei>(end - begin),
+            gl::MultiDrawElementsIndirect(terrainPrimitive(), gl::UNSIGNED_INT, reinterpret_cast<const void*>(begin * sizeof(IndirectCommand)), static_cast<gl::GLsizei>(end - begin),
                                           static_cast<gl::GLsizei>(sizeof(IndirectCommand)));
             ++drawCalls;
         };
@@ -1300,18 +1301,26 @@ void WorldRenderer::drawSelection(const Camera& camera, int framebufferWidth, in
         }
         for (int a = 0; a < 3; ++a) center[a] = (lo[a] + hi[a]) * 0.5f;
     }
-    constexpr float e = 0.003f;
+    const float e = relativity::enabled() ? 0.006f : 0.003f;
     std::vector<float> lines;
     lines.reserve(outline.edges.size() * 14);
     const double origin[3] = {x - camera.x + offsetX, y - camera.y, z - camera.z + offsetZ};
     for (const std::array<float, 6>& edge : outline.edges) {
+        relativity::Vec ends[2]{};
         for (int end = 0; end < 2; ++end) {
             for (int a = 0; a < 3; ++a) {
                 const float p = edge[static_cast<std::size_t>(end * 3 + a)];
                 const float pushed = p > center[a] + 1.0e-4f ? p + e : p < center[a] - 1.0e-4f ? p - e : p;
-                lines.push_back(static_cast<float>(origin[a] + static_cast<double>(pushed)));
+                ends[end][static_cast<std::size_t>(a)] = origin[a] + static_cast<double>(pushed);
             }
-            for (const float c : {0.0f, 0.0f, 0.0f, 0.6f}) lines.push_back(c);  // (the outline is black, a little see-through)
+        }
+        const int cuts = relativity::enabled() ? relativity::cutsOfEdge(ends[0], ends[1]) : 1;  // (a straight line would sink into a block that is seen bent)
+        for (int piece = 0; piece < cuts; ++piece) {
+            for (int end = 0; end < 2; ++end) {
+                const double t = static_cast<double>(piece + end) / cuts;
+                for (std::size_t a = 0; a < 3; ++a) lines.push_back(static_cast<float>(ends[0][a] + (ends[1][a] - ends[0][a]) * t));
+                for (const float c : {0.0f, 0.0f, 0.0f, 0.6f}) lines.push_back(c);  // (the outline is black, a little see-through)
+            }
         }
     }
     gl::Enable(gl::DEPTH_TEST);
@@ -1541,13 +1550,30 @@ void WorldRenderer::drawBreakOverlay(const Camera& camera, int framebufferWidth,
         offsetZ = offset[1];
     }
     const double ox = x - camera.x + offsetX, oy = y - camera.y, oz = z - camera.z + offsetZ;
-    constexpr double e = 0.002;
+    const bool bent = relativity::enabled() && relativity::length(relativity::observer()) > 1.0e-3;
+    const double e = bent ? 0.008 : 0.002;
     std::vector<float> v;
     v.reserve(outline.boxes.size() * 6 * 6 * 5);
     const auto vertex = [&](double px, double py, double pz, double u, double w) {
         for (const double value : {ox + px, oy + py, oz + pz, u, w}) v.push_back(static_cast<float>(value));
     };
     const auto quad = [&](const std::array<std::array<double, 5>, 4>& q) {
+        if (bent) {  // (in small pieces: the block's face is seen bent)
+            constexpr int kPieces = 16;
+            const auto at = [&](int i, int j) {
+                const double s = static_cast<double>(i) / kPieces, t = static_cast<double>(j) / kPieces;
+                std::array<double, 5> p{};
+                for (std::size_t k = 0; k < 5; ++k) p[k] = (q[0][k] * (1 - s) + q[1][k] * s) * (1 - t) + (q[3][k] * (1 - s) + q[2][k] * s) * t;
+                vertex(p[0], p[1], p[2], p[3], p[4]);
+            };
+            for (int i = 0; i < kPieces; ++i) {
+                for (int j = 0; j < kPieces; ++j) {
+                    at(i, j), at(i + 1, j), at(i + 1, j + 1);
+                    at(i, j), at(i + 1, j + 1), at(i, j + 1);
+                }
+            }
+            return;
+        }
         for (const int i : {0, 1, 2, 0, 2, 3}) vertex(q[static_cast<std::size_t>(i)][0], q[static_cast<std::size_t>(i)][1], q[static_cast<std::size_t>(i)][2], q[static_cast<std::size_t>(i)][3], q[static_cast<std::size_t>(i)][4]);
     };
     for (const Aabb& b : outline.boxes) {
@@ -1685,7 +1711,11 @@ void WorldRenderer::drawHeld(const Matrix4f& mvp, const Matrix4f& model, IrisObj
     }
     models_.uploadPending();
     world_.use();
-gl::UniformMatrix4fv(uni_.viewProj, 1, 0, mvp.m.data());
+    // A thing in the world is placed by its model first, since where it is seen is not a matrix; the hand is drawn as it is.
+    const bool placed = uni_.relModelOn >= 0 && !relativity::suspended();
+    gl::UniformMatrix4fv(uni_.viewProj, 1, 0, placed ? lastViewProj_.m.data() : mvp.m.data());
+    if (uni_.relModelOn >= 0) gl::Uniform1f(uni_.relModelOn, placed ? 1.0f : 0.0f);
+    if (placed) gl::UniformMatrix4fv(uni_.relModel, 1, 0, model.m.data());
     gl::Uniform3f(uni_.offset, 0.0f, 0.0f, 0.0f);
     gl::Uniform3f(uni_.fogColor, fogColor[0], fogColor[1], fogColor[2]);
     gl::Uniform2f(uni_.fogRange, fogRange[0], fogRange[1] > fogRange[0] ? 1.0f / (fogRange[1] - fogRange[0]) : 0.0f);
@@ -1708,7 +1738,8 @@ gl::Uniform1i(uni_.lightmap, 2);
     // The array sampler clamps the pack's atlas index to layer zero for a single-layer entity sheet.
 
     gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(quads * 4 * sizeof(MeshVertex)), vertices.data(), gl::STREAM_DRAW);
-    gl::DrawElements(gl::TRIANGLES, static_cast<gl::GLsizei>(quads * 6), gl::UNSIGNED_INT, nullptr);
+    gl::DrawElements(terrainPrimitive(), static_cast<gl::GLsizei>(quads * 6), gl::UNSIGNED_INT, nullptr);
+    if (placed) gl::Uniform1f(uni_.relModelOn, 0.0f);
     gl::BindVertexArray(0);
 }
 

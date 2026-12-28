@@ -8,27 +8,28 @@
 
 namespace falcon {
 
-namespace {
-struct Thrown {
-    std::string item;
-    double x, y, z;
-    std::uint32_t potionColour = 0;  // of a splash or lingering potion, else 0
-};
-}  // namespace
-
 void GameSession::renderThrown(const std::array<double, 3>& camPos) {
+    const auto thrownOf = [this](const LocalPotion& p) {
+        Thrown s;
+        s.item = p.throwable.empty() ? (p.contents.isEmpty() ? std::string("splash_potion") : itemRegistry().item(p.item).name) : p.throwable;
+        s.x = p.xo + (p.x - p.xo) * partialTick_;
+        s.y = p.yo + (p.y - p.yo) * partialTick_;
+        s.z = p.zo + (p.z - p.zo) * partialTick_;
+        if (p.throwable.empty()) s.potionColour = p.contents.isEmpty() ? 0x385DC6u : p.contents.color;
+        return s;
+    };
+    if (relativity::enabled() && !remote_) {  // (one at a time: each has a speed of its own, which the shader has to know)
+        trails_.potions.drawSeen(camPos, partialTick_, [&](const LocalPotion& p) {
+            if (p.dimension == dimension_) drawThrown({thrownOf(p)}, camPos);
+        });
+        return;
+    }
     std::vector<Thrown> shown;
     const double t = partialTick_;
     if (!remote_) {
         for (const LocalPotion& p : potions_) {
             if (p.dimension != dimension_) continue;
-            Thrown s;
-            s.item = p.throwable.empty() ? (p.contents.isEmpty() ? std::string("splash_potion") : itemRegistry().item(p.item).name) : p.throwable;
-            s.x = p.xo + (p.x - p.xo) * t;
-            s.y = p.yo + (p.y - p.yo) * t;
-            s.z = p.zo + (p.z - p.zo) * t;
-            if (p.throwable.empty()) s.potionColour = p.contents.isEmpty() ? 0x385DC6u : p.contents.color;
-            shown.push_back(std::move(s));
+            shown.push_back(thrownOf(p));
         }
     } else {
         for (const auto& [id, thing] : remote_->players()) {
@@ -43,6 +44,10 @@ void GameSession::renderThrown(const std::array<double, 3>& camPos) {
             shown.push_back(std::move(s));
         }
     }
+    drawThrown(shown, camPos);
+}
+
+void GameSession::drawThrown(const std::vector<Thrown>& shown, const std::array<double, 3>& camPos) {
     if (shown.empty()) return;
     const Matrix4f& viewProj = renderer_.viewProjection();
     const auto unit = [](float a, float b, float c) {

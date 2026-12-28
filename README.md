@@ -1,3 +1,17 @@
+# RelativityCraft
+
+**A block game in which light is slow.** Set the speed of light to 20 blocks a second and fly: the world bends, shifts through its colours and piles up ahead of you, clocks run apart, and everything is seen where it was when its light left. Nothing is faked or toned down: there is no speed cap, only momentum and the Lorentz factor, up to 99.9999 % of the speed of light and beyond.
+
+![Flying at 0, 50, 90, 99, 99.99 and 99.9999 percent of the speed of light](docs/screenshots/relativity.png)
+
+* In the chat: `/lightspeed 20`, then `/relativity boost 90%`, or `/relativity coast on` and hold W. `/relativity` lists the rest. In the menu: Options > Falcon Extras > Relativity...
+* Lorentz contraction and aberration, Doppler shift and beaming, time dilation for you and for every mob, light delay for everything that moves and every block that changes, and mobs that chase you to where they *see* you.
+* What is exact, what is approximate and how it is all measured: [docs/RELATIVITY.md](docs/RELATIVITY.md).
+
+RelativityCraft is a fork of **[Falcon](https://github.com/itarqos5/Falcon) by itarqos5** (Apache License 2.0), which is the whole game underneath: the renderer, the worlds, the mobs, all of it written from scratch. Thank you! What was changed here is listed in [MODIFICATIONS.md](MODIFICATIONS.md). Falcon's own README follows; its releases and launcher are Falcon's, without relativity, so build this one from source.
+
+---
+
 # Falcon
 
 **A from-scratch C++20 reimplementation (OpenGL, Vulkan and Direct3D fallbacks) of the Minecraft: Java Edition client (26.4)** — the menus, the options screens, and a real singleplayer world with a port of the game's own terrain generator, lighting, physics, inventory, mobs and dimensions. It starts in **16 MB** and a **32-chunk world settles at about 1 GB** (more while it loads).
@@ -48,6 +62,7 @@ Linux requirements, dependencies, build options, the code layout and contributin
 * [docs/GAMEPLAY.md](docs/GAMEPLAY.md) — world generation, features and structures, mobs, day/weather, the Nether and End, redstone, commands, effects
 * [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md) — the server list and joining a server
 * [docs/RENDERING.md](docs/RENDERING.md) — OpenGL, Vulkan, shaders, LODs and rendering internals
+* [docs/RELATIVITY.md](docs/RELATIVITY.md) — playing with a slow speed of light, and how it is checked
 * [docs/performance.md](docs/performance.md) — measured rendering, memory and startup work
 * [docs/TERRAIN.md](docs/TERRAIN.md) — comparing Falcon's world with the real game and with vanilla
 * [docs/LOGS.md](docs/LOGS.md) — client logs and crash reports

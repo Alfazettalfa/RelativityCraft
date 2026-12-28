@@ -4,6 +4,10 @@
 
 #include "falcon/world/mob.hpp"
 
+#include <array>
+#include <cstddef>
+#include <vector>
+
 namespace falcon {
 
 struct MobActs {
@@ -45,6 +49,33 @@ struct MobActs {
 
 protected:
     ~MobActs() = default;
+};
+
+// While one of these lives, the world is as the light shows it to one mob (util/relativity.hpp): the player of tick() and every other mob near it are where
+// they were when their light left. The brains are written as if they saw things where they are, and so they chase, flee, aim and look at what they SEE.
+// What they do happens to the real ones: a blow at somebody who is no longer there misses (lands()).
+class MobSenses {
+public:
+    MobSenses(Mobs& mobs, Mob& mob, const MobTick& in);
+    ~MobSenses();
+    MobSenses(const MobSenses&) = delete;
+    MobSenses& operator=(const MobSenses&) = delete;
+    [[nodiscard]] const MobTick& tick() const { return tick_; }
+    [[nodiscard]] bool landsOnPlayer() const;
+    [[nodiscard]] bool lands(int victim) const;
+
+private:
+    struct Moved {
+        std::size_t index;
+        int id;
+        std::array<double, 3> real, seen;
+    };
+    Mobs& mobs_;
+    Mob& mob_;
+    const MobTick& real_;
+    const MobTick& tick_;
+    std::vector<Moved> moved_;
+    bool on_ = false;
 };
 
 // True when the species is one of those here, which has then thought for this tick.

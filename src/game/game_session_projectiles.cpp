@@ -637,40 +637,40 @@ void GameSession::tickPlayerTridents() {
 // The tridents in the air, drawn as the item they are (a ThrownTrident is the trident's own model turning as it flies; here it is the
 // item's plate, which is what the hand draws too).
 void GameSession::renderPlayerTridents(const std::array<double, 3>& camPos) {
-    if (remote_ || (tridents_.empty() && rockets_.empty())) return;
+    if (remote_) return;
+    // (both are drawn as the item they are)
+    const auto itemOf = [](const auto& thing) {
+        ItemEntity e;
+        e.stack = thing.stack;
+        e.x = thing.x;
+        e.y = thing.y;
+        e.z = thing.z;
+        e.xo = thing.xo;
+        e.yo = thing.yo;
+        e.zo = thing.zo;
+        e.age = thing.age;
+        e.pickupDelay = ItemEntity::kNeverPickUp;
+        return e;
+    };
     std::vector<ItemEntity> shown;
-    for (const LocalRocket& r : rockets_) {
-        if (r.dimension != dimension_) continue;
-        ItemEntity e;
-        e.stack = r.stack;
-        e.x = r.x;
-        e.y = r.y;
-        e.z = r.z;
-        e.xo = r.xo;
-        e.yo = r.yo;
-        e.zo = r.zo;
-        e.age = r.age;
-        e.pickupDelay = ItemEntity::kNeverPickUp;
-        shown.push_back(std::move(e));
-    }
-    for (const LocalTrident& t : tridents_) {
-        if (t.dimension != dimension_) continue;
-        if (!renderer_.isChunkVisible(chunkOf(static_cast<int>(std::floor(t.x))), chunkOf(static_cast<int>(std::floor(t.z))))) continue;
+    const auto show = [&] {
+        if (!shown.empty()) hand_.renderGroundItems(renderer_, renderer_.viewProjection(), camPos, shown, partialTick_);
+        shown.clear();
+    };
+    drawTrailed(trails_.rockets, rockets_, camPos, [&](const LocalRocket& r) {
+        if (r.dimension != dimension_) return;
+        shown.push_back(itemOf(r));
+        if (relativity::enabled()) show();  // (each has a speed of its own, which the shader has to know)
+    });
+    drawTrailed(trails_.tridents, tridents_, camPos, [&](const LocalTrident& t) {
+        if (t.dimension != dimension_) return;
+        if (!renderer_.isChunkVisible(chunkOf(static_cast<int>(std::floor(t.x))), chunkOf(static_cast<int>(std::floor(t.z))))) return;
         const double dx = t.x - camPos[0], dz = t.z - camPos[2];
-        if (dx * dx + dz * dz > 64.0 * 64.0) continue;
-        ItemEntity e;
-        e.stack = t.stack;
-        e.x = t.x;
-        e.y = t.y;
-        e.z = t.z;
-        e.xo = t.xo;
-        e.yo = t.yo;
-        e.zo = t.zo;
-        e.age = t.age;
-        e.pickupDelay = ItemEntity::kNeverPickUp;
-        shown.push_back(std::move(e));
-    }
-    if (!shown.empty()) hand_.renderGroundItems(renderer_, renderer_.viewProjection(), camPos, shown, partialTick_);
+        if (dx * dx + dz * dz > 64.0 * 64.0) return;
+        shown.push_back(itemOf(t));
+        if (relativity::enabled()) show();
+    });
+    show();
 }
 
 }  // namespace falcon

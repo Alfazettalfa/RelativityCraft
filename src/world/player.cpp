@@ -1,4 +1,5 @@
 #include "falcon/world/player.hpp"
+#include "falcon/util/relativity.hpp"
 #include "player_internal.hpp"
 
 #include "falcon/world/fluids.hpp"
@@ -267,6 +268,10 @@ float Player::blockSpeedFactor() {
 
 // Collide, set the position and the flags, land, and slow down on soul sand.
 void Player::moveSelf(Vec3 delta) {
+    // (the pull that only holds a standing player down is no motion)
+    const double factor = relativity::coordinateFactorPerTick(delta.x, onGround && delta.y < 0.0 ? 0.0 : delta.y, delta.z);
+    delta = {delta.x * factor, delta.y * factor, delta.z * factor};
+    coordinateVelocity = {delta.x, delta.y, delta.z};
     const double x0 = x;
     const double z0 = z;
     if (spectator) {  // noPhysics: no collision at all
@@ -287,6 +292,7 @@ void Player::moveSelf(Vec3 delta) {
         horizontalCollision = xCol || zCol;
         const bool yMoved = std::abs(delta.y) > 0.0;
         verticalCollision = delta.y != actual.y;
+        coordinateVelocity = {xCol ? 0.0 : delta.x, verticalCollision ? 0.0 : delta.y, zCol ? 0.0 : delta.z};
         verticalCollisionBelow_ = verticalCollision && delta.y < 0.0;
         onGround = verticalCollisionBelow_;
         checkSupportingBlock(onGround, horizontalCollision ? &actual : nullptr);

@@ -3,6 +3,7 @@
 #include "falcon/gfx/iris_pipeline.hpp"
 #include "falcon/util/log.hpp"
 #include "world_renderer_internal.hpp"
+#include "falcon/util/relativity.hpp"
 
 #include "falcon/assets/image.hpp"
 #include "falcon/assets/resource_manager.hpp"
@@ -119,7 +120,8 @@ out vec4 vTexProj; // projection_from_position(gl_Position), for the End portals
 void main() {
     vFace = floor(aLight.z * 255.0 + 0.5);
     vec3 p = aPos.xyz * (1.0 / 1024.0) + (uInstanced > 0.5 ? aSectionOffset.xyz : uOffset);
-    gl_Position = uViewProj * vec4(p, 1.0);
+    p = REL_MODEL(p);
+    gl_Position = uViewProj * vec4(REL_POSITION(p), 1.0);
 #ifdef END_PORTAL
     vec4 projection = gl_Position * 0.5;
     projection.xy = vec2(projection.x + projection.w, projection.y + projection.w);
@@ -244,7 +246,7 @@ void main() {
         int layers = abs(vLayer - uEndPortalLayer) < 0.5 ? 15 : 16;
         vec3 starfield = endPortalColor(vTexProj, layers);
         float fog = max(clamp((vDist - uFogRange.x) * uFogRange.y, 0.0, 1.0), clamp((vDist - uEnvFog.x) * uEnvFog.y, 0.0, 1.0));
-        frag = vec4(mix(starfield, uFogColor, fog), vFade);
+        frag = vec4(mix(REL_COLOR(starfield), REL_HAZE(uFogColor), fog), vFade);
         return;
     }
 #endif
@@ -267,12 +269,12 @@ void main() {
     // The game's fog is the larger of the render distance's and the medium's (water's: it starts at the eyes and ends 24 to 96 blocks on).
     // (each range is (start, 1 / (end - start)), so a fragment needs two multiplies, not two divisions)
     float fog = max(clamp((vDist - uFogRange.x) * uFogRange.y, 0.0, 1.0), clamp((vDist - uEnvFog.x) * uEnvFog.y, 0.0, 1.0));
-    frag = vec4(mix(c.rgb * (vTint * lightColor(vLight.x, blockLight)), uFogColor, fog), c.a * vFade);
+    frag = vec4(mix(REL_SURFACE(c.rgb * vTint, lightColor(vLight.x, blockLight), lightColor(vLight.x, 0.0)), REL_HAZE(uFogColor), fog), c.a * vFade);
 }
 )";
 
 std::string worldShaderSource(const char* body, bool alphaTest = true, bool endPortal = false) {
-    std::string source = "#version 330 core\n";
+    std::string source = "#version 330 core\n//#relativity\n";
     if (!optionOff("FALCON_NO_LIGHTLUT")) source += "#define LIGHT_LUT\n";
     if (!optionOff("FALCON_NO_FLATNORMAL")) source += "#define FLAT_NORMAL\n";
     if (!alphaTest) source += "#define NO_ALPHA_TEST\n";   // the opaque pass, and the cutout pass after its depth prepass: no discard, so the card may keep early-Z
@@ -295,6 +297,7 @@ void main() {
 
 constexpr char kSkyFragment[] = R"(// vk: sky.frag
 #version 330 core
+//#relativity-sky
 in vec2 vNdc;
 uniform vec3 uForward;
 uniform vec3 uRight;
@@ -315,26 +318,29 @@ float hash13(vec3 p) {
     return fract((p.x + p.y) * p.z);
 }
 void main() {
-    vec3 d = normalize(uForward + uRight * (vNdc.x * uTan.x) + uUp * (vNdc.y * uTan.y));
+    vec3 seen = normalize(uForward + uRight * (vNdc.x * uTan.x) + uUp * (vNdc.y * uTan.y));
+    vec3 d = REL_SKY(seen);
     if (uStars < 0.0) {  // the End: its sky picture, 16 times over each side of a cube round the eye, at the game's dim grey (SkyRenderer's end sky)
         vec3 a = abs(d);
         vec2 uv = a.x > a.y && a.x > a.z ? d.zy / a.x : (a.y > a.z ? d.xz / a.y : d.xy / a.z);
         frag = vec4(textureLod(uCelestial, fract((uv * 0.5 + 0.5) * 16.0), 0.0).rgb * (40.0 / 255.0), 1.0);
+        frag.rgb = REL_SKY_COLOR(frag.rgb, vec3(0.0), seen);
         return;
     }
     float t = clamp(d.y, 0.0, 1.0);
     vec3 color = mix(uHorizon, uZenith, sqrt(t));
     // Most pixels are the plain gradient: no stars, no sunrise, and well away from the sun and the moon.
     if (uStars <= 0.0 && uGlow.a <= 0.0 && abs(dot(d, uSunDir)) < 0.9) {
-        frag = vec4(color, 1.0);
+        frag = vec4(REL_SKY_COLOR(color, vec3(0.0), seen), 1.0);
         return;
     }
+    vec3 disc = vec3(0.0);  // what shines by its own heat, before the sky: the stars and the sun
     // The stars turn with the sun round the east-west line.
     if (uStars > 0.0 && d.y > -0.02) {
         vec3 dr = vec3(d.x * uAngle.y + d.y * uAngle.x, -d.x * uAngle.x + d.y * uAngle.y, d.z);
         vec3 cell = floor(dr * 160.0);
         float h = hash13(cell);
-        if (h > 0.9955) color += vec3(clamp(uStars * 2.0 * (0.7 + 0.3 * fract(h * 531.0)), 0.0, 1.0));
+        if (h > 0.9955) disc += vec3(clamp(uStars * 2.0 * (0.7 + 0.3 * fract(h * 531.0)), 0.0, 1.0));
     }
     float sunLength = length(uSunDir);
     if (sunLength > 0.5) {  // (no sun or moon where there is no day: under water, in the Nether)
@@ -360,7 +366,7 @@ void main() {
             vec2 q = vec2(dot(d, across), dot(d, cross(across, uSunDir))) * (100.0 / toSun) / 30.0;
             if (abs(q.x) < 1.0 && abs(q.y) < 1.0) {
                 vec4 t = textureLod(uCelestial, vec2(q.x * 0.5 + 0.5, (q.y * 0.5 + 0.5) / 9.0), 0.0);  // (inside an if: no derivatives wanted)
-                color += t.rgb * t.a;
+                disc += t.rgb * t.a;
             }
         }
         float toMoon = -toSun;
@@ -372,18 +378,19 @@ void main() {
             }
         }
     }
-    frag = vec4(color, 1.0);
+    frag = vec4(REL_SKY_COLOR(color, disc, seen), 1.0);
 }
 )";
 
 constexpr char kLineVertex[] = R"(// vk: lines.vert
 #version 330 core
+//#relativity
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec4 aColor;
 uniform mat4 uViewProj;
 out vec4 vColor;
 void main() {
-    gl_Position = uViewProj * vec4(aPos, 1.0);
+    gl_Position = uViewProj * vec4(REL_POSITION(aPos), 1.0);
     vColor = aColor;
 }
 )";
@@ -398,11 +405,12 @@ void main() { frag = vColor; }
 // The cracks of a block being dug: the picture alone, multiplied into what is already there by the blend (see drawBreakOverlay).
 constexpr char kCrackVertex[] = R"(// vk: cracks.vert
 #version 330 core
+//#relativity
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec2 aUv;
 uniform mat4 uViewProj;
 out vec2 vUv;
-void main() { vUv = aUv; gl_Position = uViewProj * vec4(aPos, 1.0); }
+void main() { vUv = aUv; gl_Position = uViewProj * vec4(REL_POSITION(aPos), 1.0); }
 )";
 
 constexpr char kCrackFragment[] = R"(// vk: cracks.frag
@@ -480,6 +488,8 @@ Image makeCelestialAtlas(const ResourceManager& resources) {
 WorldRenderer::TerrainUniforms WorldRenderer::queryUniforms(const ShaderProgram& program) const {
     TerrainUniforms u;
     u.viewProj = program.uniform("uViewProj");
+    u.relModel = program.uniform("uRelModel");
+    u.relModelOn = program.uniform("uRelModelOn");
     u.offset = program.uniform("uOffset");
     u.fogColor = program.uniform("uFogColor");
     u.fogRange = program.uniform("uFogRange");
@@ -1192,7 +1202,8 @@ void WorldRenderer::requestSectionMesh(const SectionKey& key, float priority) {
     const std::uint32_t gen = ++meshGen_[key];
     ++meshing_;
     meshPending_.insert(key);  // until its result is applied (uploadMesh): what sectionReady() looks at
-    auto job = [this, key, gen, merge = iris_ == nullptr, stamp = stampOf({key.x, key.z}), around = snapshotNeighborhood(level_, key.x, key.y, key.z)] {
+    auto job = [this, key, gen, merge = iris_ == nullptr && !relativity::enabled(),  // (a face over many blocks could not bend)
+                 stamp = stampOf({key.x, key.z}), around = seenNeighborhood(key)] {
         MeshResult result{key, stamp, {}, 0, 0, 0, gen, {}, {}, kVisibilityOpen, {}};
         const int ddx = key.x - playerChunkX_.load();
         const int ddz = key.z - playerChunkZ_.load();
@@ -1307,6 +1318,7 @@ void WorldRenderer::applyLight(LightResult&& r) {
         }
         return;
     }
+    if (seenLight_.contains(r.pos)) return;  // (slow light: it is seen as it spreads, see advanceSlowLight)
     // A new light for a chunk that was already drawn (after an edit): redo the sections whose light changed, and the ones
     // beside them (their faces read this section's light).
     const auto same = [&](int sy) {
@@ -1345,6 +1357,7 @@ void WorldRenderer::dropSections(ChunkPos pos) {
             sections_.erase(it);
         }
     }
+    forgetSlowLight(pos);
     editStamps_.erase(pos);
     lightStamps_.erase(pos);
     lightRequested_.erase(pos);
@@ -1443,7 +1456,7 @@ void WorldRenderer::setLodStoreWritable(bool writable) {
 
 void WorldRenderer::setLods(const LodSettings& settings) {
     lodSettings_ = settings;
-    lodSettings_.enabled = settings.enabled && overworld_ != nullptr && !remote_ && lodsAllowed_;
+    lodSettings_.enabled = settings.enabled && !relativity::enabled() && overworld_ != nullptr && !remote_ && lodsAllowed_;
     // The LOD fill radius (GameOptions::lodRealRadius): the chunks out from the player whose columns come from the real
     // generator. FALCON_LOD_FILL overrides it (0 turns it off), the way the other test switches work.
     {
@@ -1650,6 +1663,7 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
         }
     }
 
+    advanceSlowLight();
     if (moved) pool_.reprioritize(pcx, pcz);
     if (moved && !remote_) {
         // Ask for every missing chunk in range (a ring wider than the drawn one, so the drawn chunks have their
@@ -2024,6 +2038,9 @@ void WorldRenderer::enterDimension(DimensionWorld world) {
     chunkCache_.clear();
     batchTouched_.clear();
     batchLight_.clear();
+    unseen_.clear();
+    seenLight_.clear();
+    fronts_.clear();
     batchDepth_ = 0;
     generating_ = 0;
     meshing_ = 0;
@@ -2062,6 +2079,25 @@ void WorldRenderer::forgetAllChunks() {
 void WorldRenderer::forgetChunk(ChunkPos pos) {
     std::lock_guard<std::mutex> lock(remoteMutex_);
     remoteForgets_.push_back(pos);
+}
+
+int WorldRenderer::readyRadius() const {
+    const int pcx = playerChunkX_.load(), pcz = playerChunkZ_.load(), radius = wantedRadius_.load();
+    for (const Offset& o : offsetsByDistance()) {
+        if (o.d2 > radius * radius) break;
+        const ChunkPos pos{pcx + o.dx, pcz + o.dz};
+        if (!neighborsLit(pos) || !chunkMeshed(pos)) return static_cast<int>(std::sqrt(static_cast<double>(o.d2)));
+    }
+    return radius;
+}
+
+bool WorldRenderer::settled() {
+    if (generating_.load() + meshing_.load() + lighting_.load() > 0 || !meshPending_.empty() || !lightRequested_.empty()) return false;
+    {
+        const std::lock_guard<std::mutex> lock(resultsMutex_);
+        if (!chunkResults_.empty() || !lightResults_.empty() || !meshResults_.empty()) return false;
+    }
+    return readyRadius() >= wantedRadius_.load();
 }
 
 float WorldRenderer::loadProgress(int radius) const {

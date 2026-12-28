@@ -1,4 +1,5 @@
 #include "falcon/game/game_session.hpp"
+#include "falcon/util/relativity.hpp"
 #include "game_session_internal.hpp"
 
 #include "falcon/game/block_placement.hpp"
@@ -90,7 +91,7 @@ void GameSession::finishEntityCull() {
 }
 
 bool GameSession::entityCullAllows(std::size_t index) const {
-    return index >= entityCullFlags_.size() || entityCullFlags_[index] != 0;
+    return relativity::enabled() || index >= entityCullFlags_.size() || entityCullFlags_[index] != 0;
 }
 
 // The mobs of a singleplayer world and what they shoot, drawn from where they were a tick ago to where they are.
@@ -113,9 +114,21 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
     // itself stands. Painting the fog black and the range as the dimension's fog left every mob out at the horizon black.
     const std::array<float, 3> mobFogColor = renderer_.fogColor();
     const std::array<float, 2> mobFogRange = renderer_.fogRange(fogEnd);
-    const std::vector<Mob>& mobList = mobSim_->mobs();
+    std::vector<const Mob*> mobList;
+    for (const Mob& m : mobSim_->mobs()) mobList.push_back(&m);
+    if (relativity::enabled()) {  // (one that is no more is seen until its last light has come)
+        for (const auto& [id, trail] : mobSim_->trails()) {
+            if (trail.gone) mobList.push_back(trail.gone.get());
+        }
+    }
     for (std::size_t mobIndex = 0; mobIndex < mobList.size(); ++mobIndex) {
-        const Mob& m = mobList[mobIndex];
+        std::optional<Mob> seen;
+        if (relativity::enabled()) {  // where it was when the light left that arrives now
+            relativity::clearSource();
+            seen.emplace();
+            if (!mobAsSeen(*mobList[mobIndex], camPos, *seen)) continue;
+        }
+        const Mob& m = seen ? *seen : *mobList[mobIndex];
         if (!entityCullAllows(mobIndex)) continue;
         const bool dragon = (m.species->traits & kMobDragon) != 0;
         if ((m.dead() && m.deathTime >= (dragon ? 200 : 20)) || !MobRenderer::supports(m.species->id)) continue;  // (a mob's fall is a second; the dragon dies over ten)
@@ -173,16 +186,16 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
             mobs_->renderFlame(viewProj, camPos, pose.position, m.width, m.height, static_cast<long long>(playerAgeTicks_ + partialTick_), mobFogColor, mobFogRange, envFog);
         }
     }
+    relativity::clearSource();
     std::vector<ItemEntity> fireballs;  // (a fireball is drawn as the item of the fire charge, a sprite: the game has a model of its own)
-    const std::vector<Projectile>& projectileList = mobSim_->projectiles();
-    for (std::size_t projectileIndex = 0; projectileIndex < projectileList.size(); ++projectileIndex) {
-        const Projectile& p = projectileList[projectileIndex];
-        if (!entityCullAllows(entityCullProjectileBegin_ + projectileIndex)) continue;
+    std::size_t projectileIndex = 0;
+    drawTrailed(trails_.shots, mobSim_->projectiles(), camPos, [&](const Projectile& p) {
+        if (!entityCullAllows(entityCullProjectileBegin_ + projectileIndex++)) return;
         const int cx = chunkOf(static_cast<int>(std::floor(p.x)));
         const int cz = chunkOf(static_cast<int>(std::floor(p.z)));
-        if (!renderer_.isChunkVisible(cx, cz)) continue;
+        if (!renderer_.isChunkVisible(cx, cz)) return;
         const double dx = p.x - camPos[0], dz = p.z - camPos[2];
-        if (dx * dx + dz * dz > maxDistSq) continue;
+        if (dx * dx + dz * dz > maxDistSq) return;
         if (p.kind == Projectile::Kind::Arrow) {
             MobPose pose;
             pose.position = {p.xo + (p.x - p.xo) * partialTick_, p.yo + (p.y - p.yo) * partialTick_, p.zo + (p.z - p.zo) * partialTick_};
@@ -210,7 +223,7 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
             if (p.age < p.warmup + 20) mobs_->render(viewProj, camPos, "evoker_fangs", pose, mobFogColor, mobFogRange, envFog);
         } else if (p.kind != Projectile::Kind::Spit) {  // (a llama's spit is the specks it leaves)
             const auto charge = itemRegistry().find(p.kind == Projectile::Kind::WindCharge ? "wind_charge" : p.kind == Projectile::Kind::Snowball ? "snowball" : p.kind == Projectile::Kind::Potion ? "splash_potion" : p.kind == Projectile::Kind::Trident ? "trident" : "fire_charge");
-            if (!charge) continue;
+            if (!charge) return;
             ItemEntity e;
             e.stack = ItemStack(*charge, 1);
             e.x = p.x;
@@ -222,14 +235,20 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
             e.age = p.age;
             e.pickupDelay = ItemEntity::kNeverPickUp;
             fireballs.push_back(std::move(e));
+            if (relativity::enabled()) {  // (each has a speed of its own, which the shader has to know)
+                hand_.renderGroundItems(renderer_, viewProj, camPos, fireballs, partialTick_);
+                fireballs.clear();
+            }
         }
-    }
+    });
     if (!fireballs.empty()) hand_.renderGroundItems(renderer_, viewProj, camPos, fireballs, partialTick_);
     renderDragonBeams(camPos);
 }
 
 void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
     const Camera cam = camera();
+    beginRelativisticFrame();
+    logRelativisticFrame(cam, framebufferWidth, framebufferHeight);
     if (framebufferWidth > 0 && framebufferHeight > 0) lastAspect_ = static_cast<float>(framebufferWidth) / static_cast<float>(framebufferHeight);
     // What the player is doing with the item in their hand, for every icon the GUI draws this frame: the game's own GUI hands
     // the local player to the item model resolver for each item it draws, so a bow drawn on the hotbar (or in a container's
@@ -339,6 +358,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
             frame.fogRange = cameraFogRange;
             frame.fogColor = cameraFogColor;
             frame.envFog = renderer_.envFog();
+            const relativity::Suspend atRest;  // (the hand goes with the eyes)
             hand_.render(renderer_, frame);
         }
     };
@@ -348,8 +368,19 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
         if (!ready_) return;
         finishEntityCull();
         const std::array<double, 3> camPos = {cam.x, cam.y, cam.z};
-        hand_.renderGroundItems(renderer_, renderer_.viewProjection(), camPos, itemEntities_.items(), partialTick_, pickups_);
-        if (mobs_ != nullptr) mobs_->renderExperienceOrbs(renderer_.viewProjection(), camPos, xpOrbs_.orbs(), partialTick_, cameraFogColor, cameraFogRange, renderer_.envFog());
+        const bool slowLight = relativity::enabled() && !remote_;  // (each thing is then drawn on its own, where and as its light shows it)
+        if (slowLight) {
+            trails_.items.drawSeen(camPos, partialTick_, [&](const ItemEntity& e) { hand_.renderGroundItems(renderer_, renderer_.viewProjection(), camPos, {e}, partialTick_); });
+            hand_.renderGroundItems(renderer_, renderer_.viewProjection(), camPos, {}, partialTick_, pickups_);
+            if (mobs_ != nullptr) {
+                trails_.orbs.drawSeen(camPos, partialTick_, [&](const XpOrb& orb) {
+                    mobs_->renderExperienceOrbs(renderer_.viewProjection(), camPos, {orb}, partialTick_, cameraFogColor, cameraFogRange, renderer_.envFog());
+                });
+            }
+        } else {
+            hand_.renderGroundItems(renderer_, renderer_.viewProjection(), camPos, itemEntities_.items(), partialTick_, pickups_);
+            if (mobs_ != nullptr) mobs_->renderExperienceOrbs(renderer_.viewProjection(), camPos, xpOrbs_.orbs(), partialTick_, cameraFogColor, cameraFogRange, renderer_.envFog());
+        }
         renderRemotePlayers(camPos);
         renderLocalMobs(camPos);
         renderLocalBoats(camPos);
@@ -367,8 +398,14 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
         renderModEntities(camPos);  // the entities a mod summoned, which the world moves: a block, an item or the mod's own boxes
         // (a pack can turn the beams off in shaders.properties: "beacon=off")
         if (renderer_.iris() == nullptr || renderer_.iris()->packSwitch("beacon")) renderBeaconBeams(camPos);  // the columns of light of the beacons of this world, under the terrain drawn after them
-        if (physics_) hand_.renderBlockEntities(renderer_, renderer_.viewProjection(), physics_->fallingBlocks(), physics_->primedTnt(), camPos, partialTick_);
+        if (physics_ && slowLight) {
+            trails_.falling.drawSeen(camPos, partialTick_, [&](const FallingBlock& e) { hand_.renderBlockEntities(renderer_, renderer_.viewProjection(), {e}, {}, camPos, partialTick_); });
+            trails_.tnt.drawSeen(camPos, partialTick_, [&](const PrimedTnt& e) { hand_.renderBlockEntities(renderer_, renderer_.viewProjection(), {}, {e}, camPos, partialTick_); });
+        } else if (physics_) {
+            hand_.renderBlockEntities(renderer_, renderer_.viewProjection(), physics_->fallingBlocks(), physics_->primedTnt(), camPos, partialTick_);
+        }
         if (perspective_ != 0 && body_ && info_.gameType != 3) {  // F5: the player seen from outside
+            const relativity::Suspend atRest;  // (the body goes with the camera)
             const float t = static_cast<float>(partialTick_);
             const auto wrap = [](float degrees) {
                 float d = std::fmod(degrees, 360.0f);
@@ -535,6 +572,7 @@ std::vector<std::string> GameSession::debugLines() const {
         lines.push_back(format("Chunk-relative: %d %d %d", bx & 15, by & 15, bz & 15));
     } else {
         lines.push_back(format("XYZ: %.3f / %.3f / %.3f", player_.x, player_.y, player_.z));
+        if (relativity::enabled()) lines.push_back("Relativity: " + relativityLine());
         lines.push_back(format("Block: %d %d %d   Chunk: %d %d in %d %d", bx, by, bz, bx & 15, bz & 15, chunkOf(bx), chunkOf(bz)));
         lines.push_back(format("Facing: %s (%.1f / %.1f)", facing(player_.yaw), static_cast<double>(player_.yaw), static_cast<double>(player_.pitch)));
     }
@@ -773,7 +811,13 @@ void GameSession::renderHud(GuiGraphics& g, int guiWidth, int guiHeight, bool ch
     drawPlayerList(g, guiWidth);
     drawTitles(g, guiWidth, guiHeight);
 
-    if (showDebug_) drawDebugScreen(g, guiWidth);
+    if (showDebug_) {
+        drawDebugScreen(g, guiWidth);
+    } else if (!hudHidden_ && services_.options.relativityHud && relativity::enabled()) {
+        const std::string line = relativityLine();
+        g.fill(1, 1, 3 + g.textWidth(line) + 1, 11, 0x70202020u);
+        g.text(line, 2.0f, 2.0f, 0xFFE0E0E0u);
+    }
 
     // The chat: faded on the HUD, full and scrollable when its screen is open (F1 hides it unless it is open).
     if (!hudHidden_ || chatFocused) chat_.render(g, guiWidth, guiHeight, services_.options, chatFocused);

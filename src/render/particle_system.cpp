@@ -60,6 +60,7 @@ void ParticleSystem::quiesce() {
 void ParticleSystem::clear() {
     quiesce();
     particles_.clear();
+    coming_.clear();
     attackEmitters_.clear();
 }
 
@@ -221,6 +222,10 @@ void ParticleSystem::push(Particle particle) {
         particle.frame = particle.frame % particle.frameCount;
     }
     if (light_ != nullptr && !particle.fullBright) refreshLight(particle);
+    if (lightPerTick_ > 0.0 && !arrived(particle, tickCount_)) {  // (its light is still on its way: see tick())
+        if (coming_.size() < kMaxParticles) coming_.push_back({particle, tickCount_});
+        return;
+    }
     // The cap: room for one more means the oldest goes (ParticleEngine's own limit, which drops them the same way).
     dropOldest(kMaxParticles - 1);
     particles_.push_back(particle);
@@ -541,6 +546,15 @@ void ParticleSystem::moveParticle(Particle& p, const Level* level) {
 
 void ParticleSystem::tick(const Level* level) {
     quiesce();
+    ++tickCount_;
+    if (!coming_.empty()) {
+        std::erase_if(coming_, [&](const Coming& c) {
+            if (lightPerTick_ > 0.0 && !arrived(c.particle, c.madeAt)) return false;
+            dropOldest(kMaxParticles - 1);
+            particles_.push_back(c.particle);
+            return true;
+        });
+    }
     for (Particle& p : particles_) {
         p.px = p.x;
         p.py = p.y;

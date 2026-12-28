@@ -223,6 +223,12 @@ public:
     // One game tick (a twentieth of a second): age, gravity, drag, the move and what it lands on, the animation frame, and the light of the block it is in. `level`
     // is what a colliding particle lands on (null: it falls through everything).
     void tick(const Level* level);
+    // While light is slow (util/relativity.hpp): the eye, and how far light goes in a tick (0: at once). A particle then comes into the picture when its
+    // light has come to the eye, and lives on from there.
+    void setLight(const std::array<double, 3>& eye, double blocksPerTick) {
+        eye_ = eye;
+        lightPerTick_ = blocksPerTick;
+    }
     // Starts culling and sorting the particles on the culling worker while the frame thread draws the terrain; render() takes the
     // result back. Call it at the start of the frame with the camera it will be drawn with (render() still works without it: it then
     // does the culling and sorting itself).
@@ -246,6 +252,18 @@ public:
     [[nodiscard]] int sheetFor(std::string_view name);
 
 private:
+    struct Coming {  // a particle whose light is still on its way
+        Particle particle;
+        long long madeAt;
+    };
+    std::vector<Coming> coming_;
+    std::array<double, 3> eye_{};
+    double lightPerTick_ = 0.0;
+    long long tickCount_ = 0;
+    [[nodiscard]] bool arrived(const Particle& particle, long long madeAt) const {
+        const double dx = particle.x - eye_[0], dy = particle.y - eye_[1], dz = particle.z - eye_[2], way = lightPerTick_ * static_cast<double>(tickCount_ - madeAt + 1);
+        return dx * dx + dy * dy + dz * dz <= way * way;
+    }
     // A small generator of its own, so one particle's flight does not disturb the world's randomness (WorldRenderer::bitRandom does the same for its bits).
     [[nodiscard]] float random();
     // The frames of a particle name, read from the assets the first time it is asked for (null when this game has none).

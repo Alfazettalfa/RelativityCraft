@@ -14,6 +14,7 @@ namespace {
 // (The Vulkan twins are src/vulkan/shaders/sprite.vert and sprite.frag.)
 constexpr char kVertexShader[] = R"(// vk: sprite.vert
 #version 330 core
+//#relativity
 layout(location = 0) in vec3 aPos;     // the corner, in the world, relative to the camera
 layout(location = 1) in vec2 aUv;      // where it is on the picture
 layout(location = 2) in vec4 aColor;   // rgb: the tint; a: how opaque the quad is
@@ -25,7 +26,7 @@ out float vDist;
 flat out float vLayer;
 flat out float vFromBlocks;
 void main() {
-    gl_Position = uViewProj * vec4(aPos, 1.0);
+    gl_Position = uViewProj * vec4(REL_POSITION(aPos), 1.0);
     vUv = aUv;
     vColor = aColor;
     vDist = length(aPos);
@@ -36,6 +37,7 @@ void main() {
 
 constexpr char kFragmentShader[] = R"(// vk: sprite.frag
 #version 330 core
+//#relativity
 in vec2 vUv;
 in vec4 vColor;
 in float vDist;
@@ -64,7 +66,7 @@ void main() {
     if (alpha < 0.02) discard;  // (the holes in the cloud picture, the clear parts of a picture, the corners of a shadow)
     if (uFullbright < 0.5) col *= texture(uLightmap, vec2(15.5 / 16.0, 0.5 / 16.0)).rgb;  // sky light 15, no block light
     float fog = clamp((vDist - uFogRange.x) / max(1.0, uFogRange.y - uFogRange.x), 0.0, 1.0);
-    frag = vec4(mix(col, uFogColor, fog), alpha);
+    frag = vec4(mix(REL_COLOR(col), REL_HAZE(uFogColor), fog), alpha);
 }
 )";
 

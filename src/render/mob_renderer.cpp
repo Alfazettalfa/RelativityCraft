@@ -4,6 +4,8 @@
 #include "falcon/assets/resource_manager.hpp"
 #include "falcon/shaderpacks/iris_blocks.hpp"
 #include "falcon/util/log.hpp"
+#include "falcon/util/relativity.hpp"
+#include "falcon/render/hand_renderer.hpp"
 
 #include "entity_draw.hpp"
 #include "mob_anim.hpp"
@@ -614,6 +616,11 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
     gl::Enable(gl::DEPTH_TEST);
     gl::Disable(gl::CULL_FACE);
     gl::Disable(gl::BLEND);
+    if (relativity::enabled()) {  // (torchlight is redder than daylight, so it shifts otherwise: how much of each falls on it)
+        const auto sum = [](const std::array<float, 3>& c) { return std::pow(c[0], 2.2f) + std::pow(c[1], 2.2f) + std::pow(c[2], 2.2f); };
+        const float all = sum(entityLightColor(pose.skyLight, pose.blockLight, 0.0f)), day = sum(entityLightColor(pose.skyLight, 0, 0.0f));
+        relativity::setBlockShare(all > 1.0e-4f ? std::clamp(1.0f - day / all, 0.0f, 1.0f) : 0.0f);
+    }
     // The game's own shader is set up inside the draw: a run the pack drew leaves this one unbound.
     const auto bindShader = [&] {
         shader_.use();

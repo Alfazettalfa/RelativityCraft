@@ -459,6 +459,47 @@ private:
     // The same section, made by a worker thread (for the end of a big batch). The old mesh is drawn until the new one is back; if an edit in the same chunk
     // makes that mesh stale (the stamp is per chunk), retryEditRemesh asks again, and after a few tries makes it here and now, so no section is left old.
     void meshLater(const SectionKey& key);
+
+    // ---- slow light (util/relativity.hpp; world_renderer_slow_light.cpp) ----
+    // A block that changes is SEEN to change when the light of it arrives, and a new light spreads over the blocks round it as fast as light does. The level
+    // itself changes at once; what is kept here is what is still seen of the old one, and the meshes are made from that.
+    struct UnseenEdit {
+        int x, y, z;
+        Block was;   // what is seen there until then
+        double at;   // when it changed, by the world's clock
+    };
+    struct LightFront {  // the light of a chunk round (x, y, z) changed: a cell shows it once light has gone from there to the cell and from the cell to the eye
+        double x, y, z, at;
+        double drawnAt = -1.0;
+    };
+    double slowLight_ = 0.0;  // blocks a second (0: light is instant)
+    double slowClock_ = 0.0;
+    std::array<double, 3> slowEye_{};
+    std::unordered_map<ChunkPos, std::vector<UnseenEdit>, ChunkPosHash> unseen_;                 // the oldest first
+    std::unordered_map<ChunkPos, std::shared_ptr<ChunkLight>, ChunkPosHash> seenLight_;          // the light as it is seen, of the chunks a front crosses
+    std::vector<LightFront> fronts_;
+    double batchFront_ = -1.0;
+    [[nodiscard]] bool keepUnseen(int x, int y, int z, Block was);  // false: it is seen at once
+    void keepSeenLight(const std::vector<ChunkPos>& chunks, double x, double y, double z);
+    void advanceSlowLight();
+    void forgetSlowLight(ChunkPos pos);
+    [[nodiscard]] SectionNeighborhood seenNeighborhood(const SectionKey& key) const;
+    [[nodiscard]] bool seenEmpty(const SectionKey& key) const;  // nothing in the section, as it is seen
+
+public:
+    // `speed` in blocks a second (0: off), the world's clock, and where the eyes are: every frame, and the clock again before every tick.
+    void setSlowLight(double speed, double clock, const std::array<double, 3>& eye) {
+        slowLight_ = speed;
+        slowClock_ = clock;
+        slowEye_ = eye;
+    }
+    void setSlowClock(double clock) { slowClock_ = clock; }
+    [[nodiscard]] std::size_t unseenEdits() const;
+    // How many chunks out from the player everything is made and has its meshes: what limits how fast the world may go by.
+    [[nodiscard]] int readyRadius() const;
+    [[nodiscard]] bool settled();  // ... and nothing is being made, lit or meshed any more
+
+private:
     void retryEditRemesh(const SectionKey& key, std::uint32_t gen);
     [[nodiscard]] std::uint32_t stampOf(ChunkPos pos) const;
     void destroySection(GpuSection& section);
@@ -520,6 +561,7 @@ private:
         gl::GLint viewProj = -1, offset = -1, fogColor = -1, fogRange = -1, alphaCut = -1, tex = -1, gamma = -1, fade = -1;
         gl::GLint envFog = -1, heldLight = -1, heldOrigin = -1, heldOn = -1, instanced = -1, lightmap = -1;
         gl::GLint endSky = -1, endPortal = -1, endTime = -1, endPortalLayer = -1, endGatewayLayer = -1;
+        gl::GLint relModel = -1, relModelOn = -1;  // (util/relativity.hpp)
     };
     TerrainUniforms uni_, uniSolid_;
     // The same two programs with the End portals' starfield compiled in (made when a portal first comes into view).

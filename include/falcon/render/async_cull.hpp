@@ -31,6 +31,7 @@ namespace falcon {
 // True if the sphere (in the camera-relative space the world is drawn in) is not wholly outside the frustum. `frustum` should be
 // normalized (pushedOutFrustum with 0 blocks does that).
 [[nodiscard]] inline bool frustumContainsSphere(const Frustum& frustum, float x, float y, float z, float radius) {
+    if (frustum.moving) return frustum.mayContain({x - radius, y - radius, z - radius}, {x + radius, y + radius, z + radius});
     for (const auto& p : frustum.planes) {
         if (p[0] * x + p[1] * y + p[2] * z + p[3] < -radius) return false;
     }

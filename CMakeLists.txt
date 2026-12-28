@@ -276,6 +276,7 @@ add_library(falcon_base
     src/util/text_util.cpp
     src/util/options_file.cpp
     src/util/log.cpp
+    src/util/relativity.cpp
     src/util/base64.cpp
     src/util/server_address.cpp
     src/assets/resource_location.cpp
@@ -529,6 +530,7 @@ add_library(falcon_core
     src/world/villager_breeding.cpp
     src/world/mob_spawn.cpp
     src/world/mob_special.cpp
+    src/world/mob_senses.cpp
     src/world/mob_goals.cpp
     src/world/spawn_tables.cpp
     src/world/wither_summon.cpp
@@ -590,6 +592,7 @@ add_library(falcon_core
     src/worldgen/json_tree.cpp
     src/render/world_renderer_draw.cpp
     src/render/world_renderer_edit.cpp
+    src/render/world_renderer_slow_light.cpp
     src/worldgen/noise.cpp
     src/worldgen/random_state.cpp
     src/worldgen/density.cpp
@@ -717,6 +720,7 @@ add_library(falcon_core
     src/game/game_session_effects.cpp
     src/game/game_session_weather.cpp
     src/game/game_session_render.cpp
+    src/game/game_session_relativity.cpp
     src/game/game_session_displays.cpp
     src/game/game_session_mod_entities.cpp
     src/game/fps_test.cpp
@@ -737,6 +741,7 @@ add_library(falcon_core
     src/game/data_pack_screen.cpp
     src/game/edit_world_screen.cpp
     src/game/falcon_extras_screen.cpp
+    src/game/relativity_screen.cpp
     src/game/join_multiplayer_screen.cpp
     src/game/server_screens.cpp
     src/game/safety_screen.cpp
