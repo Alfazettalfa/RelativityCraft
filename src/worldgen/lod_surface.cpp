@@ -3,6 +3,7 @@
 #include "falcon/world/nether_decoration.hpp"
 
 #include "falcon/worldgen/lod_trees.hpp"
+#include "falcon/util/threads.hpp"
 
 #include <tuple>
 #include <algorithm>
@@ -185,7 +186,8 @@ int LodSurface::endHeight(int x, int z, int* bottom) const {
         std::array<float, kLevels> value{};
     };
     constexpr std::size_t kSlots = 1u << 13;
-    thread_local std::vector<Points> cache(kSlots);
+    static thread_local std::vector<Points>* cachePtr = nullptr;  // (a pointer: see perThread)
+    std::vector<Points>& cache = perThread(cachePtr, kSlots);
     const worldgen::DensityFunction& density = generator_->router().finalDensity();
     const auto points = [&](int px, int pz) -> const Points& {
         Points& p = cache[(static_cast<std::uint32_t>(px >> 3) * 73856093u ^ static_cast<std::uint32_t>(pz >> 3) * 19349663u) & (kSlots - 1)];
@@ -258,9 +260,11 @@ void LodSurface::addChorus(LodGrid& grid, int originX, int originZ, int cell, in
     // The plants and islands of every chunk that can reach the tile (an arm goes at most 8 blocks from its root).
     const int low = -cell, high = (cells + 1) * cell;
     const auto cellIndex = [&](int v) { return (v + cell) / cell - 1; };  // (-1 .. cells)
-    thread_local std::vector<LodIslandColumn> islands;
+    static thread_local std::vector<LodIslandColumn>* islandsPtr = nullptr;  // (pointers: see perThread)
+    std::vector<LodIslandColumn>& islands = perThread(islandsPtr);
     islands.clear();
-    thread_local std::vector<LodPlantBlock> plants;
+    static thread_local std::vector<LodPlantBlock>* plantsPtr = nullptr;
+    std::vector<LodPlantBlock>& plants = perThread(plantsPtr);
     plants.clear();
     for (int cz = (originZ + low - 8) >> 4; cz <= (originZ + high + 8) >> 4; ++cz) {
         for (int cx = (originX + low - 8) >> 4; cx <= (originX + high + 8) >> 4; ++cx) {

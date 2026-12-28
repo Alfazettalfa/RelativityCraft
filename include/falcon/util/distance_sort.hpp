@@ -1,5 +1,7 @@
 #pragma once
 
+#include "falcon/util/threads.hpp"
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -25,7 +27,9 @@ void sortByDistance(std::vector<T>& items, std::vector<T>& scratch) {
     struct Entry {
         std::uint32_t key, index;
     };
-    thread_local std::vector<Entry> from, to;
+    static thread_local std::vector<Entry>*fromPtr = nullptr, *toPtr = nullptr;  // (pointers: see perThread)
+    std::vector<Entry>& from = perThread(fromPtr);
+    std::vector<Entry>& to = perThread(toPtr);
     from.resize(count);
     to.resize(count);
     std::array<std::array<std::uint32_t, 256>, 4> histogram{};

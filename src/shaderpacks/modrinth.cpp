@@ -3,6 +3,7 @@
 #include "falcon/assets/image_decode.hpp"
 #include "falcon/platform/http.hpp"
 #include "falcon/util/log.hpp"
+#include "falcon/util/threads.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -85,7 +86,7 @@ struct ModrinthShaders::State {
 
 ModrinthShaders::ModrinthShaders() : state_(std::make_shared<State>()) {
     // One worker, one request at a time: Modrinth asks for no more than a few requests a second.
-    std::thread([state = state_] {
+    runDetached([state = state_] {
         for (;;) {
             std::function<void()> job;
             {
@@ -102,7 +103,7 @@ ModrinthShaders::ModrinthShaders() : state_(std::make_shared<State>()) {
                 --state->running;
             }
         }
-    }).detach();
+    });
 }
 
 ModrinthShaders::~ModrinthShaders() {

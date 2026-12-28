@@ -2,6 +2,7 @@
 
 #include "falcon/net/session_auth.hpp"
 #include "falcon/platform/http.hpp"
+#include "falcon/util/threads.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -163,7 +164,7 @@ struct SkinFetcher::State {
 
 SkinFetcher::SkinFetcher() : state_(std::make_shared<State>()) {
     // One thread takes the jobs one after the other; it is let go of (not waited for) when the fetcher goes, so closing the game never waits for a download.
-    std::thread([state = state_] {
+    runDetached([state = state_] {
         for (;;) {
             std::function<void()> job;
             {
@@ -175,7 +176,7 @@ SkinFetcher::SkinFetcher() : state_(std::make_shared<State>()) {
             }
             job();
         }
-    }).detach();
+    });
 }
 
 SkinFetcher::~SkinFetcher() {

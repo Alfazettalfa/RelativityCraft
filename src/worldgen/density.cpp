@@ -13,6 +13,7 @@
 
 #include "falcon/worldgen/beardifier.hpp"
 #include "falcon/worldgen/java_math.hpp"
+#include "falcon/util/threads.hpp"
 #include "density_internal.hpp"
 
 #include <algorithm>
@@ -144,7 +145,9 @@ float endOuterIslands(const SimplexNoise& noise, const void* world, int x, int z
         float value = 0.0f;
     };
     constexpr std::size_t kResults = 1u << 14, kCells = 1u << 17;
-    thread_local std::vector<Entry> results(kResults), cells(kCells);
+    static thread_local std::vector<Entry>*resultsPtr = nullptr, *cellsPtr = nullptr;  // (pointers: see perThread)
+    std::vector<Entry>& results = perThread(resultsPtr, kResults);
+    std::vector<Entry>& cells = perThread(cellsPtr, kCells);
     const auto slot = [](long long a, long long b) {
         return static_cast<std::size_t>(static_cast<std::uint32_t>(a) * 73856093u ^ static_cast<std::uint32_t>(b) * 19349663u);
     };

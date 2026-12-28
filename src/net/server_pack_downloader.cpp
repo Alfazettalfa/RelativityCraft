@@ -1,4 +1,5 @@
 #include "falcon/net/server_pack_downloader.hpp"
+#include "falcon/util/threads.hpp"
 
 #include "falcon/packs/server_packs.hpp"
 
@@ -199,7 +200,7 @@ struct ServerPackDownloader::State {
 ServerPackDownloader::ServerPackDownloader() : state_(std::make_shared<State>()) {
     // One thread takes the downloads one after the other; it is let go of (not waited for) when the downloader goes, so closing the game
     // never waits for a pack.
-    std::thread([state = state_] {
+    runDetached([state = state_] {
         for (;;) {
             std::function<void()> job;
             {
@@ -211,7 +212,7 @@ ServerPackDownloader::ServerPackDownloader() : state_(std::make_shared<State>())
             }
             job();
         }
-    }).detach();
+    });
 }
 
 ServerPackDownloader::~ServerPackDownloader() {

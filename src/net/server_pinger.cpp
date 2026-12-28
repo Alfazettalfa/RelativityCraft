@@ -2,6 +2,7 @@
 
 #include "falcon/util/base64.hpp"
 #include "falcon/util/server_address.hpp"
+#include "falcon/util/threads.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -572,11 +573,11 @@ std::shared_ptr<ServerPing> ServerPing::start(const std::string& address) {
     // The game runs its pings on five threads; so does this. The semaphore is never destroyed: a ping
     // still waiting for DNS when the program exits must not find it gone.
     static std::counting_semaphore<5>* const slots = new std::counting_semaphore<5>(5);
-    std::thread([ping, address] {
+    runDetached([ping, address] {
         slots->acquire();
         if (!ping->cancelled_) ping->run(address);
         slots->release();
-    }).detach();
+    });
     return ping;
 }
 

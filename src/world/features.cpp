@@ -10,6 +10,7 @@
 #include "falcon/worldgen/legacy_noise.hpp"
 #include "falcon/worldgen/noise.hpp"
 #include "falcon/worldgen/random.hpp"
+#include "falcon/util/threads.hpp"
 
 #include <algorithm>
 #include <array>
@@ -272,7 +273,9 @@ const ProviderNoise& providerNoise(const nlohmann::json& entry, const char* para
     static std::mutex mutex;
     static std::map<std::string, std::unique_ptr<ProviderNoise>> made;  // (by what it is made of: the same text is the same noise)
     // Asked for every block a feature places: a thread remembers the node it asked for, so the text is only built once.
-    thread_local std::map<std::pair<const void*, const char*>, const ProviderNoise*> known;
+    using Known = std::map<std::pair<const void*, const char*>, const ProviderNoise*>;
+    static thread_local Known* knownPtr = nullptr;  // (a pointer: see perThread)
+    Known& known = perThread(knownPtr);
     thread_local std::uint64_t epoch = 0;
     if (epoch != dataEpoch()) known.clear(), epoch = dataEpoch();
     const ProviderNoise*& remembered = known[{&entry, parameters}];
