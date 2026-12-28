@@ -32,6 +32,7 @@ public:
             stopping_ = true;
         }
         wake_.notify_all();
+        parked_.notify_all();
         for (std::thread& worker : workers_) worker.join();
     }
     PriorityPool(const PriorityPool&) = delete;
@@ -78,6 +79,7 @@ public:
             active_ = std::clamp(active, 1u, threadCount());
         }
         wake_.notify_all();
+        parked_.notify_all();
     }
     [[nodiscard]] unsigned activeCount() const {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -117,7 +119,16 @@ private:
             Task task;
             {
                 std::unique_lock<std::mutex> lock(mutex_);
-                wake_.wait(lock, [this, index] { return stopping_ || (index < active_ && !queue_.empty()); });
+                // A thread that takes no jobs now sleeps on a condition of its own: push() wakes one thread, and if that were one of these, the job would
+                // lie there until the next one came (a chunk or an edited section that is not drawn, for ever in a world where nothing else happens).
+                while (!stopping_ && (index >= active_ || queue_.empty())) {
+                    if (index < active_) {
+                        wake_.wait(lock);
+                    } else {
+                        if (!queue_.empty()) wake_.notify_one();  // (it may just have been woken for a job, and been put to rest meanwhile)
+                        parked_.wait(lock);
+                    }
+                }
                 if (stopping_) return;
                 task = std::move(const_cast<Task&>(queue_.top()));
                 queue_.pop();
@@ -133,7 +144,8 @@ private:
     }
 
     mutable std::mutex mutex_;
-    std::condition_variable wake_;
+    std::condition_variable wake_;    // the threads that take jobs
+    std::condition_variable parked_;  // the others (see setActive)
     std::condition_variable idle_;
     unsigned running_ = 0;  // jobs being run (under mutex_)
     std::priority_queue<Task> queue_;

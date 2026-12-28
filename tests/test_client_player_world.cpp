@@ -6,6 +6,10 @@
 #include "falcon/world/cloak.hpp"
 #include "falcon/world/boat.hpp"
 
+#include <atomic>
+#include <chrono>
+#include <thread>
+
 // Special blocks: stairs, slabs, a fence post, with shapes the test makes up (bottom slab, a 0.6 and a 0.625 high block).
 void test_player_stepping() {
     using falcon::PlayerInput;
@@ -1063,6 +1067,23 @@ void test_priority_pool_and_level_info() {
     std::condition_variable cv;
     bool release = false;
     std::vector<int> order;
+    {  // a job that comes alone is run, though most of the threads are parked (one of those must not take its wake-up)
+        falcon::PriorityPool pool(12);
+        pool.setActive(12);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        pool.setActive(2);
+        for (int i = 0; i < 400; ++i) {
+            std::atomic<bool> done{false};
+            pool.submit(0.0f, [&] { done = true; });
+            const auto start = std::chrono::steady_clock::now();
+            while (!done && std::chrono::steady_clock::now() - start < std::chrono::seconds(2)) std::this_thread::yield();
+            CHECK(done);
+            if (!done) {
+                pool.waitIdle();
+                break;
+            }
+        }
+    }
     {
         falcon::PriorityPool pool(1);
         pool.submit(0.0f, [&] {
