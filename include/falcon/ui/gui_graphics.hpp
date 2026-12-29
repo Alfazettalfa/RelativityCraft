@@ -46,6 +46,7 @@ public:
     [[nodiscard]] double timeMillis() const { return timeMillis_; }
     [[nodiscard]] GuiRenderer& renderer() { return renderer_; }
     [[nodiscard]] TextureManager& textures() { return textures_; }
+    [[nodiscard]] SpriteManager& sprites() { return sprites_; }
     [[nodiscard]] int guiScale() const { return renderer_.guiScale(); }
     [[nodiscard]] const Font& font() const { return font_; }
 

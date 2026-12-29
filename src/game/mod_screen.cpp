@@ -47,6 +47,10 @@ void renderDrawCmds(GuiGraphics& g, const std::vector<jvm::DrawCmd>& cmds) {
                     if (c.text.rfind("sprite:", 0) == 0) {
                         std::string id = c.text.substr(7);
                         if (id.rfind("minecraft:", 0) == 0) id.erase(0, 10);
+                        if (g.sprites().find(id) == nullptr) {
+                            missing.insert(c.text);
+                            break;
+                        }
                         g.blitSprite(id, round(c.x0), round(c.y0), round(c.x1 - c.x0), round(c.y1 - c.y0));
                     } else {
                         std::string key = c.text;
@@ -55,8 +59,12 @@ void renderDrawCmds(GuiGraphics& g, const std::vector<jvm::DrawCmd>& cmds) {
                         std::string path = colon == std::string::npos ? key : key.substr(colon + 1);
                         if (path.rfind("textures/", 0) == 0) path.erase(0, 9);
                         key = ns == "minecraft" ? path : ns + ":" + path;
-                        const Texture2D& texture = g.textures().get(key);
-                        g.blit(texture, round(c.x0), round(c.y0), c.u, c.v, round(c.x1 - c.x0), round(c.y1 - c.y0),
+                        const Texture2D* texture = g.textures().find(key);
+                        if (texture == nullptr) {
+                            missing.insert(c.text);
+                            break;
+                        }
+                        g.blit(*texture, round(c.x0), round(c.y0), c.u, c.v, round(c.x1 - c.x0), round(c.y1 - c.y0),
                                static_cast<int>(c.regionW), static_cast<int>(c.regionH), c.texW, c.texH, 0xFFFFFFFFu);
                     }
                 } catch (const std::exception&) {

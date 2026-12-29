@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace falcon {
@@ -40,8 +41,10 @@ class SpriteManager {
 public:
     explicit SpriteManager(const ResourceManager& resources) : resources_(resources) {}
 
-    // `id` like "widget/button". Throws std::runtime_error if the sprite is missing.
+    // `id` like "widget/button". One that is missing is said in the log, once, and is the missing texture (see TextureManager::get).
     [[nodiscard]] const Sprite& get(const std::string& id);
+    // The same, or null when it is missing.
+    [[nodiscard]] const Sprite* find(const std::string& id);
 
     // ---- reloading resources (see ResourceReloader) ----
     // The ids loaded so far.
@@ -58,6 +61,7 @@ public:
 private:
     const ResourceManager& resources_;
     std::unordered_map<std::string, std::unique_ptr<Sprite>> cache_;
+    std::unordered_set<std::string> missing_;  // the ones in cache_ that are the missing texture
 };
 
 }  // namespace falcon

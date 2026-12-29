@@ -7,9 +7,13 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace falcon {
+
+// What is drawn for a picture that is not there, or cannot be read: the game's "missing texture", magenta and black squares.
+[[nodiscard]] Image missingPicture();
 
 // Loads and caches PNG textures from <ns>/textures/<path>. Textures use nearest filtering,
 // like Minecraft's default GUI textures.
@@ -17,8 +21,11 @@ class TextureManager {
 public:
     explicit TextureManager(const ResourceManager& resources) : resources_(resources) {}
 
-    // `path` is relative to textures/, e.g. "gui/title/minecraft.png". Throws if missing.
+    // `path` is relative to textures/, e.g. "gui/title/minecraft.png". One that is missing is said in the log, once, and is the missing texture: a
+    // picture a resource pack or the player's files lack must not end the game.
     [[nodiscard]] const Texture2D& get(const std::string& path);
+    // The same, or null when it is missing, for who has something else to draw then.
+    [[nodiscard]] const Texture2D* find(const std::string& path);
 
     // Registers a texture built in code under `path`, replacing any cached one. Call before the
     // texture is first drawn (references from get() are invalidated for that path).
@@ -38,6 +45,7 @@ public:
 private:
     const ResourceManager& resources_;
     std::unordered_map<std::string, std::unique_ptr<Texture2D>> cache_;
+    std::unordered_set<std::string> missing_;  // the ones in cache_ that are the missing texture
 };
 
 }  // namespace falcon

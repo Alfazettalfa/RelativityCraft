@@ -1,8 +1,9 @@
 #include "falcon/ui/sprite_manager.hpp"
 
-#include <nlohmann/json.hpp>
+#include "falcon/gfx/texture_manager.hpp"
+#include "falcon/util/log.hpp"
 
-#include <stdexcept>
+#include <nlohmann/json.hpp>
 
 namespace falcon {
 using nlohmann::json;
@@ -69,13 +70,24 @@ std::optional<SpriteData> SpriteManager::decode(const ResourceManager& resources
 const Sprite& SpriteManager::get(const std::string& id) {
     if (const auto it = cache_.find(id); it != cache_.end()) return *it->second;
 
-    const auto data = decode(resources_, id);
-    if (!data) throw std::runtime_error("missing or undecodable GUI sprite " + pngOf(id).toString());
+    auto data = decode(resources_, id);
+    if (!data) {
+        log::line("missing GUI sprite %s\n", pngOf(id).toString().c_str());
+        missing_.insert(id);
+        data.emplace();
+        data->image = missingPicture();
+        data->scaling = parseScaling(std::nullopt, data->image.width, data->image.height);
+    }
 
     auto sprite = std::make_unique<Sprite>();
     sprite->texture = Texture2D(data->image, FilterMode::Nearest);
     sprite->scaling = data->scaling;
     return *cache_.emplace(id, std::move(sprite)).first->second;
+}
+
+const Sprite* SpriteManager::find(const std::string& id) {
+    const Sprite& sprite = get(id);
+    return missing_.contains(id) ? nullptr : &sprite;
 }
 
 std::vector<std::string> SpriteManager::keys() const {
@@ -90,6 +102,7 @@ bool SpriteManager::replace(const std::string& id, Texture2D& fresh, const Sprit
     if (it == cache_.end()) return false;
     it->second->texture.swap(fresh);
     it->second->scaling = scaling;
+    missing_.erase(id);
     return true;
 }
 

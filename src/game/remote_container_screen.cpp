@@ -635,10 +635,8 @@ void RemoteContainerScreen::drawLoomPatterns(GuiGraphics& g, int mouseX, int mou
             const bool selected = i == menu_.loomSelected;
             const bool over = loomCellAt(mouseX, mouseY) == i;
             g.blitSprite(selected ? "container/loom/pattern_selected" : over ? "container/loom/pattern_highlighted" : "container/loom/pattern", x, y, 14, 14);
-            try {  // the pattern's own picture, a white mask over the button
-                const Texture2D& pattern = g.textures().get("entity/banner/" + choice.assetId + ".png");
-                g.blit(pattern, x + 1, y + 1, 0.0f, 0.0f, 12, 12, pattern.width(), pattern.height());
-            } catch (const std::exception&) {
+            if (const Texture2D* pattern = g.textures().find("entity/banner/" + choice.assetId + ".png")) {  // the pattern's own picture, a white mask over the button
+                g.blit(*pattern, x + 1, y + 1, 0.0f, 0.0f, 12, 12, pattern->width(), pattern->height());
             }
             if (over) tip.push_back({text(choice.nameKey), choice.unlocked ? 0xFFFFFFFFu : 0xFF808080u});
         }
@@ -672,10 +670,8 @@ void RemoteContainerScreen::drawBeaconPowers(GuiGraphics& g, int mouseX, int mou
                          : over                            ? "container/beacon/button_highlighted"
                                                            : "container/beacon/button",
                          x, y, 22, 22);
-            try {
-                const Texture2D& icon = g.textures().get("mob_effect/" + power.id + ".png");
-                g.blit(icon, x + 3, y + 3, 0.0f, 0.0f, 16, 16, icon.width(), icon.height(), allowed ? 0xFFFFFFFFu : 0xFF707070u);
-            } catch (const std::exception&) {
+            if (const Texture2D* icon = g.textures().find("mob_effect/" + power.id + ".png")) {
+                g.blit(*icon, x + 3, y + 3, 0.0f, 0.0f, 16, 16, icon->width(), icon->height(), allowed ? 0xFFFFFFFFu : 0xFF707070u);
             }
             if (over) tip.push_back({text("effect.minecraft." + power.id), allowed ? 0xFFFFFFFFu : 0xFF808080u});
         }
