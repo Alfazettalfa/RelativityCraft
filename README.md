@@ -6,7 +6,7 @@
 
 ## Play
 
-**Windows 10 or 11, nothing else needed:** download **[RelativityCraft-Windows.zip](https://github.com/Alfazettalfa/RelativityCraft/releases/latest/download/RelativityCraft-Windows.zip)** (8 MB), open it and double-click `RelativityCraft.exe`. That is the whole game in one file, with its pictures inside: no Minecraft, no account, no installation. Worlds and settings are kept in `%LOCALAPPDATA%\RelativityCraft`; to be rid of it, delete that folder and the file.
+**Windows 10 or 11, nothing else needed:** download **[RelativityCraft-Windows.zip](https://github.com/Alfazettalfa/RelativityCraft/releases/latest/download/RelativityCraft-Windows.zip)** (10 MB), open it and double-click `RelativityCraft.exe`. That is the whole game in one file, with its pictures inside: no Minecraft, no account, no installation. Worlds and settings are kept in `%LOCALAPPDATA%\RelativityCraft`; to be rid of it, delete that folder and the file.
 
 * **The first start needs the internet**: the game fetches a table of names, numbers and boxes (2.4 MB) from [Falcon's release](https://github.com/itarqos5/Falcon/releases/tag/v1.2.0), checks it and keeps it. Nothing about you is sent, and later starts need no connection.
 * **It then asks about Minecraft's landscape**: forests, rivers, caves, villages, the recipes and the words. They are Mojang's and not in this program; if you agree to [Mojang's terms](https://www.minecraft.net/en-us/eula), your game fetches Mojang's free server program (62 MB) from Mojang, once, and takes them out of it without running it. The terms do not say whether that is meant for other games, so it is your decision. If you say no, you play on simple hills, without recipes; Options > Falcon Extras > Relativity... has a switch to be asked again.
