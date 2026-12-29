@@ -68,7 +68,8 @@ It works up to 99.9999999999 % (a Lorentz factor of 700,000); past that the numb
 * A blow, a push or an explosion works at once on what is near it. You hit a mob where it is, not where you see it: aim ahead of one that runs.
 * On a server time dilation is off (its clock is its own), other players and its mobs are drawn as it reports them, and it may object to the movement.
 * OpenGL only: the game uses it while relativity is on. The far terrain (LODs) is off, and shader packs are not adapted.
-* Faces are not merged while it is on (a face of many blocks could not bend), so there is more to draw.
+* Faces are not merged while it is on (a face of many blocks could not bend), so there is more to draw. The sections are drawn one call each: many of them cut up on the GPU
+  in one `glMultiDrawElementsIndirect` hang an Intel Arc about once in six starts.
 
 ## Checking it
 
@@ -76,7 +77,7 @@ It works up to 99.9999999999 % (a Lorentz factor of 700,000); past that the numb
 
 ```sh
 python tools/relativity/make_placeholder_game.py out/placeholder_game
-python tools/relativity/measure.py dist/Falcon.exe out/placeholder_game out/measure [pictures] [clocks] [walk] [mobs] [shades] [aim] [edits]
+python tools/relativity/measure.py dist/Falcon.exe out/placeholder_game out/measure [pictures] [clocks] [walk] [mobs] [shades] [aim] [edits] [turning]
 ```
 
 `measure.py` flies the hidden game past known blocks at known speeds and compares every pixel, clock and position with predictions of its own

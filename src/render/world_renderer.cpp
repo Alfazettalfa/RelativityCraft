@@ -717,7 +717,9 @@ WorldRenderer::WorldRenderer(BlockModels& models, std::int64_t seed, TerrainStyl
     gridVisibility_.assign(cells, kVisibilityOpen);
     gridStamp_.assign(cells, 0);
     useOcclusion_ = !optionOff("FALCON_NO_OCCLUSION");
-    useMultiDraw_ = gl::multiDrawIndirectAvailable();
+    // Not for patches: many of them cut up in one glMultiDrawElementsIndirect hang an Intel Arc about once in six starts, for good (driver 32.0.101.5768: the card goes on
+    // working at them after the program has gone). One draw per section does not.
+    useMultiDraw_ = gl::multiDrawIndirectAvailable() && terrainPrimitive() == gl::TRIANGLES;
     if (useMultiDraw_) {
         gl::GenBuffers(1, &commandBuffer_);
         gl::GenBuffers(1, &offsetBuffer_);

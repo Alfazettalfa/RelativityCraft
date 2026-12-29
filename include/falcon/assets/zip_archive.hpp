@@ -21,6 +21,8 @@ public:
     [[nodiscard]] static std::optional<ZipArchive> open(const std::filesystem::path& file);
     // Same, from bytes already in memory (used by tests).
     [[nodiscard]] static std::optional<ZipArchive> fromBytes(std::vector<unsigned char> bytes);
+    // Same, from bytes that are there as long as the program is (a part of it): they are not copied.
+    [[nodiscard]] static std::optional<ZipArchive> fromProgram(const unsigned char* data, std::size_t size) { return parse(nullptr, data, size); }
 
     // Entry names use '/' (a backslash written by some Windows tools is treated as '/').
     [[nodiscard]] bool contains(const std::string& name) const { return entries_.contains(name); }

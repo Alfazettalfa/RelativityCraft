@@ -34,6 +34,15 @@ shield/shield_base=shield_base shield/shield_base_nopattern=shield_base_nopatter
 equipment/horse_body/iron=horse/armor/horse_armor_iron equipment/horse_body/gold=horse/armor/horse_armor_gold equipment/horse_body/diamond=horse/armor/horse_armor_diamond equipment/horse_body/leather=horse/armor/horse_armor_leather""".split()
 
 
+# Animals the pack paints in colours of its own; here they get the ones everybody knows them by: (colour, how much of the light and dark is kept).
+RECOLOURED = {
+    "iron_golem/iron_golem": ((208, 200, 190), 0.4), "enderman/enderman": ((20, 18, 22), 0.6), "skeleton/wither_skeleton": ((62, 62, 62), 0.8), "ghast/ghast": ((238, 238, 238), 0.8), "ghast/ghast_shooting": ((238, 238, 238), 0.8),
+    "creeper/creeper": ((106, 184, 92), 0.8), "hoglin/hoglin": ((178, 104, 82), 0.6), "hoglin/zoglin": ((214, 128, 120), 0.7), "slime/slime": ((116, 190, 98), 0.8), "endermite/endermite": ((74, 56, 92), 0.8), "enderman/enderman_eyes": ((224, 121, 250), 0.5)}
+# The zombie wears what it has always worn: (left, top, width, height) of a 64x64 picture, colour
+ZOMBIE = [((0, 0, 64, 16), (92, 132, 76)), ((16, 16, 24, 16), (0, 140, 142)), ((40, 16, 16, 9), (0, 140, 142)), ((40, 25, 16, 7), (92, 132, 76)), ((0, 16, 16, 13), (72, 62, 152)), ((0, 29, 16, 3), (84, 84, 84)),
+          ((16, 48, 16, 13), (72, 62, 152)), ((16, 61, 16, 3), (84, 84, 84)), ((32, 48, 16, 9), (0, 140, 142)), ((32, 57, 16, 7), (92, 132, 76))]
+
+
 def quads_of(part):
     yield from part.get("polygons", [])
     for child in part.get("children", {}).values():
@@ -84,6 +93,7 @@ def steve():
 
 
 def animals(game):
+    from make_game import toned
     for entry in ANIMALS:
         new, _, old = entry.partition("=")
         image = game.picture(f"entity/{old or new}")
@@ -92,6 +102,15 @@ def animals(game):
             continue
         if new.startswith("chicken/"):  # (the pack's hens are brown: the white ones everybody knows keep their beak and comb)
             image = image.map(lambda r, g, b, a: (r, g, b, a) if r - g > 95 or (r > 180 and b < 90) else (*[min(255, 118 + (r + g + b) // 3)] * 3, a))
+        if new in RECOLOURED:
+            image = toned(image, *RECOLOURED[new])
+        if new == "zombie/zombie" and image.height >= 64:
+            for (x, y, w, h), colour in ZOMBIE:
+                part = image.cut(x, y, w, h)
+                if any(p[3] > 127 for row in part.rows for p in row):
+                    part = toned(part, colour, 0.55)
+                    for j in range(h):
+                        image.rows[y + j][x:x + w] = part.rows[j]
         game.save(f"entity/{new}", image)
     for c in COLOURS:
         game.save(f"entity/shulker/shulker_{c}", game.picture(f"entity/shulker/shulker_{c}"))
@@ -152,7 +171,6 @@ def animals(game):
         image = newer_blocks.paint(models, model, colour, quads_of)
         if image:
             game.save(f"entity/{new}", image)
-    from make_game import toned
     game.save("entity/squid/glow_squid", toned(game.picture("entity/squid"), (40, 170, 160)))
     game.save("entity/skeleton/bogged", toned(game.picture("entity/skeleton/skeleton"), (140, 156, 114)))
     for wood, (planks, _, _) in newer_blocks.NEW_WOODS.items():
@@ -536,6 +554,51 @@ def menus(game):
 
 
 # ---- sky, small things, letters and words ----
+# ---- words that cannot be guessed from their keys: those with a number or a name in them, and whole sentences ----
+WORDS = {
+    "book.byAuthor": "by %1$s", "book.editTitle": "Enter Book Title:", "book.finalizeWarning": "Once it is signed, the book can no longer be changed.", "book.generation.0": "Original", "book.generation.1": "Copy of original", "book.generation.2": "Copy of a copy",
+    "book.generation.3": "Worn out", "book.pageIndicator": "Page %1$s of %2$s", "book.signButton": "Sign", "book.edit.title": "Edit Book", "book.view.title": "Book", "chat.coordinates.tooltip": "Click to teleport", "chat.copy.click": "Click to copy", "chat.type.announcement": "[%s] %s",
+    "chat.type.emote": "* %s %s", "chat.type.team.sent": "-> %s <%s> %s", "chat.type.advancement.task": "%s has made the advancement %s", "container.chestDouble": "Large Chest", "container.enderchest": "Ender Chest", "container.brewing": "Brewing Stand", "container.repair": "Repair & Name",
+    "container.repair.cost": "Enchantment Cost: %1$s", "container.repair.expensive": "Too Expensive!", "container.upgrade": "Upgrade Gear", "container.enchant.clue": "%s . . . ?", "container.enchant.lapis.many": "%s Lapis Lazuli", "container.enchant.lapis.one": "1 Lapis Lazuli",
+    "container.enchant.level.many": "%s Enchantment Levels", "container.enchant.level.one": "1 Enchantment Level", "container.enchant.level.requirement": "Level Requirement: %s", "container.grindstone_title": "Repair & Disenchant", "controls.title": "Controls", "controls.keybinds": "Key Binds...",
+    "controls.keybinds.title": "Key Binds", "controls.keybinds.duplicateKeybinds": "This key is also used for:\n%s", "controls.resetAll": "Reset Keys", "dataPack.title": "Select Data Packs", "disconnect.lost": "Connection Lost", "editGamerule.inGame.button": "Game Rules...", "editGamerule.title": "Edit Game Rules",
+    "gui.recipebook.search_hint": "Search...", "gui.recipebook.toggleRecipes.all": "Showing All", "gui.recipebook.toggleRecipes.craftable": "Showing Craftable", "gui.recipebook.moreRecipes": "Right-click for more", "gui.toMenu": "Back to Server List", "gui.entity_tooltip.type": "Type: %s",
+    "lectern.take_book": "Take Book", "merchant.trades": "Trades", "options.ao": "Smooth Lighting", "options.autoJump": "Auto-Jump", "options.autoSuggestCommands": "Command Suggestions", "options.blocks": "%s blocks", "options.chunks": "%s chunks", "options.framerate": "%s fps",
+    "options.framerateLimit": "Max Framerate", "options.framerateLimit.max": "Unlimited", "options.multiplier": "%sx", "options.chat.color": "Colors", "options.chat.links": "Web Links", "options.chat.links.prompt": "Prompt on Links", "options.chat.scale": "Chat Text Size", "options.chat.title": "Chat Settings",
+    "options.chat.opacity": "Chat Text Opacity", "options.chat.width": "Width", "options.chat.height.focused": "Focused Height", "options.chat.height.unfocused": "Unfocused Height", "options.chat.line_spacing": "Line Spacing", "options.chat.delay": "Chat Delay: %s seconds", "options.chat.visibility": "Chat",
+    "options.chat.visibility.full": "Shown", "options.chat.visibility.system": "Commands Only", "options.entityDistanceScaling": "Entity Distance", "options.fovEffectScale": "FOV Effects", "options.gamma": "Brightness", "options.gamma.min": "Dark", "options.gamma.max": "Bright",
+    "options.hideLightningFlashes": "Hide Lightning Flashes", "options.key.hold": "Hold", "options.key.toggle": "Toggle", "options.language.title": "Language", "options.languageAccuracyWarning": "The words of this game are its own and may differ from what you know.", "options.mouse_settings": "Mouse Settings...",
+    "options.mouse_settings.title": "Mouse Settings", "options.mouseWheelSensitivity": "Scroll Sensitivity", "options.narrator.notavailable": "Not Available", "options.renderClouds": "Clouds", "options.renderCloudsDistance": "Cloud Distance", "options.realmsNotifications.button": "Notifications...",
+    "options.reducedDebugInfo": "Reduced Debug Info", "options.screenEffectScale": "Distortion Effects", "options.sensitivity.max": "Fastest", "options.sensitivity.min": "Slowest", "options.skinCustomisation.title": "Skin Customization", "options.sounds.title": "Music & Sound Options",
+    "options.accessibility.title": "Accessibility Settings", "options.accessibility.link": "Accessibility Guide", "options.font": "Font Settings...", "options.font.title": "Font Settings", "options.vsync": "VSync", "options.worldOptions.button": "World Options...", "options.discrete_mouse_scroll": "Discrete Scrolling",
+    "options.online.title": "Online Options", "options.modelPart.hat": "Hat", "options.graphicsApi": "Graphics API", "options.graphicsApi.d3d9": "Direct3D 9", "options.graphicsApi.d3d11": "Direct3D 11", "options.graphicsApi.d3d12": "Direct3D 12", "options.graphicsApi.opengl": "OpenGL",
+    "options.graphicsApi.opengl31": "OpenGL 3.1", "options.inactivityFpsLimit.afk": "AFK", "pack.available.title": "Available", "pack.dropInfo": "Drag and drop files into this window to add packs", "pack.openFolder": "Open Pack Folder", "pack.source.builtin": "built-in", "pack.source.server": "server",
+    "pack.nameAndSource": "%s (%s)", "pack.incompatible": "Incompatible", "pack.incompatible.new": "(Made for a newer version of Minecraft)", "pack.incompatible.old": "(Made for an older version of Minecraft)", "potion.whenDrank": "When Applied:", "potion.withAmplifier": "%s %s",
+    "potion.withDuration": "%s (%s)", "question.title": "Are you sure?", "question.message": "Are you sure?", "resourcePack.title": "Select Resource Packs", "resourcePack.vanilla.description": "How the game looks without a pack", "resourcePack.vanilla.name": "Default",
+    "screenshot.success": "Saved screenshot as %s", "screenshot.failure": "Couldn't save screenshot: %s", "selectServer.defaultName": "Minecraft Server", "selectServer.deleteButton": "Delete", "selectServer.deleteQuestion": "Are you sure you want to remove this server?",
+    "selectServer.deleteWarning": "'%s' will be gone for good.", "selectServer.direct": "Direct Connection", "selectServer.select": "Join Server", "selectServer.add": "Add Server", "selectWorld.deleteButton": "Delete", "selectWorld.deleteQuestion": "Are you sure you want to delete this world?",
+    "selectWorld.deleteWarning": "'%s' will be gone for good.", "selectWorld.enterSeed": "Seed for the world generator", "selectWorld.seedInfo": "Leave blank for a random seed", "selectWorld.mapFeatures": "Generate Structures", "selectWorld.mapFeatures.info": "Villages, shipwrecks, etc.",
+    "selectWorld.mapType": "World Type", "selectWorld.bonusItems": "Bonus Chest", "selectWorld.customizeType": "Customize", "selectWorld.allowCommands.info": "Commands like /gamemode, /experience", "selectWorld.edit.title": "Edit World", "selectWorld.edit.backup": "Make Backup",
+    "selectWorld.edit.backupFolder": "Open Backups Folder", "selectWorld.edit.openFolder": "Open World Folder", "selectWorld.edit.optimize": "Optimize World", "selectWorld.targetFolder": "Save folder: %s", "selectWorld.version": "Version:", "selectWorld.loading_list": "Loading World List",
+    "soundCategory.master": "Master Volume", "soundCategory.record": "Jukebox/Note Blocks", "soundCategory.block": "Blocks", "soundCategory.hostile": "Hostile Mobs", "soundCategory.neutral": "Friendly Mobs", "soundCategory.player": "Players", "soundCategory.ambient": "Ambient/Environment",
+    "soundCategory.voice": "Voice/Speech", "soundCategory.ui": "UI", "stat.generalButton": "General", "stat.itemsButton": "Items", "stat.mobsButton": "Mobs", "multiplayer.title": "Play Multiplayer", "multiplayer.downloadingTerrain": "Loading terrain...", "key.attack": "Attack/Destroy",
+    "key.use": "Use Item/Place Block", "key.back": "Walk Backwards", "key.forward": "Walk Forwards", "key.left": "Strafe Left", "key.right": "Strafe Right", "key.pickItem": "Pick Block", "key.playerlist": "List Players", "key.inventory": "Open/Close Inventory", "key.drop": "Drop Selected Item",
+    "key.chat": "Open Chat", "key.command": "Open Command", "key.screenshot": "Take Screenshot", "key.fullscreen": "Toggle Fullscreen", "key.swapOffhand": "Swap Item With Offhand", "key.smoothCamera": "Toggle Cinematic Camera", "key.socialInteractions": "Social Interactions Screen",
+    "key.loadToolbarActivator": "Load Hotbar Activator", "key.saveToolbarActivator": "Save Hotbar Activator", "key.mouse": "Button %1$s", "key.mouse.left": "Left Button", "key.mouse.right": "Right Button", "key.mouse.middle": "Middle Button", "key.mouse.4": "Button 4", "key.keyboard.unknown": "Not Bound",
+    "key.category.minecraft.misc": "Miscellaneous", "key.category.minecraft.creative": "Creative Mode", "key.category.minecraft.spectator": "Spectator", **{f"key.hotbar.{k}": f"Hotbar Slot {k}" for k in range(1, 10)}}
+
+
+def menu_words(key):
+    """A guess that looks like a menu: "options.viewBobbing" is "View Bobbing", and a command that worked says so."""
+    parts, said = key.split("."), plain_words(key)
+    if parts[0] == "commands":
+        last = parts[-1].lower()
+        return f"/{parts[1]}: " + ("done" if "success" in parts else "nothing changed" if "unchanged" in last else "that did not work" if "fail" in last else said[:1].lower() + said[1:])
+    if parts[-1] != "tooltip" and parts[0] in ("options", "key", "selectWorld", "selectServer", "manageServer", "controls", "gui", "createWorld", "container", "editGamerule", "stat", "soundCategory", "pack"):
+        said = " ".join(w if w in ("of", "the", "and", "to", "in", "on", "for", "with") and k else w[:1].upper() + w[1:] for k, w in enumerate(said.split(" ")))
+    return " ".join({"Fps": "FPS", "Gui": "GUI", "Fov": "FOV", "fov": "FOV", "gui": "GUI", "fps": "FPS", "Ip": "Address"}.get(w, w) for w in said.split(" "))
+
+
 def the_rest(game):
     def rgb(n, v):
         return tuple(n), v
@@ -592,7 +655,7 @@ def the_rest(game):
     keys |= {f"soundCategory.{k}" for k in "master music record weather block hostile neutral player ambient voice ui".split()}
     keys |= {f"options.modelPart.{k}" for k in "cape jacket left_sleeve right_sleeve left_pants_leg right_pants_leg hat".split()}
     keys |= {f"{group}.{k}" for group in ("selectWorld.gameMode", "gameMode") for k in ("survival", "creative", "hardcore", "adventure", "spectator")}
-    words = {k: plain_words(k) for k in sorted(keys)}
+    words = {k: menu_words(k) for k in sorted(keys)}
     small = {"of", "the", "and", "a", "on", "with", "in", "o"}
     spoken = lambda name: " ".join(w if w in small and i else w.capitalize() for i, w in enumerate(name.split("_")))
     for name in game.blocks:
@@ -613,6 +676,7 @@ def the_rest(game):
         for key in (f"itemGroup.{camel}", {"buildingBlocks": "itemGroup.buildingBlocks", "coloredBlocks": "itemGroup.coloredBlocks", "naturalBlocks": "itemGroup.natural", "functionalBlocks": "itemGroup.functional", "redstoneBlocks": "itemGroup.redstone", "toolsAndUtilities": "itemGroup.tools",
                                             "foodAndDrinks": "itemGroup.foodAndDrink"}.get(camel, f"itemGroup.{camel}")):
             words[key] = tab.get("title") or spoken(tab["id"].split(":")[1])
+    words.update(WORDS)
     words.update({
         "language.name": "English", "language.region": "US", "language.code": "en_us", "gui.done": "Done", "gui.cancel": "Cancel", "gui.back": "Back", "gui.proceed": "Proceed", "gui.yes": "Yes", "gui.no": "No", "gui.stats": "Statistics", "gui.advancements": "Advancements",
         "gui.toTitle": "Back to Title Screen", "options.on": "ON", "options.off": "OFF", "options.generic_value": "%s: %s", "options.percent_value": "%s: %s%%", "options.title": "Options", "menu.singleplayer": "Singleplayer", "menu.multiplayer": "Multiplayer", "menu.online": "Realms",

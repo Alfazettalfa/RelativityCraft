@@ -1,6 +1,21 @@
 RelativityCraft.exe is a modified version of Falcon (https://github.com/itarqos5/Falcon), Apache License 2.0: see LICENSE.txt and MODIFICATIONS.md.
-The program contains the libraries below, each under its own licence. The blocks, pictures and font it plays with were made for it
-(tools/relativity/make_placeholder_game.py); nothing of Minecraft is in it. Minecraft is a trademark of Mojang AB / Microsoft, who have no part in this.
+The program contains the texture pack and the libraries below, each under its own licence. It contains no files of Minecraft. At its first start it fetches tables of
+names, numbers and boxes that were taken from Minecraft (falcon-data-26.3.zip) from the release of Falcon that publishes them. Minecraft is a trademark of
+Mojang AB / Microsoft, who have no part in this.
+
+
+================================================================================
+Pixel Perfection Community Edition (https://github.com/Athemis/PixelPerfectionCE)
+================================================================================
+
+The pictures of the blocks, items, animals and menus, and the font. Made by XSSheep (Pixel Perfection, 2012 to 2019) and by the contributors of the Community
+Edition, who are named in its README. Version: commit 28e38cab7c1f03f86364ef704f705bebcc13cb3d.
+
+Licence: Creative Commons Attribution-ShareAlike 4.0 International (https://creativecommons.org/licenses/by-sa/4.0/), the whole text of which is in
+PIXEL_PERFECTION_CC_BY_SA_4.0.md next to this file. No warranties are given.
+
+Changed for RelativityCraft: pictures were recoloured, cut up, put together and renamed, and ones that the pack does not have were made from its own;
+tools/relativity/make_game.py and the scripts beside it say how. The pictures that came out of this are under the same licence, CC BY-SA 4.0.
 
 
 ================================================================================

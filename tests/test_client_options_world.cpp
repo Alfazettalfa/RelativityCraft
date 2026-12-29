@@ -197,6 +197,18 @@ void test_resource_layers() {
         const falcon::ResourceManager copy(resources);
         const falcon::ResourceManager other = resources.withPacks({p1, p2});
         CHECK(copy.readText(a) == "p1-a" && other.readText(a) == "zip-a" && resources.readText(a) == "p1-a");
+        // Base assets inside the program (setBase): for what the folder does not have, under the packs, and also in a copy.
+        {
+            falcon::ResourceManager inside(base / "no such folder");
+            CHECK(!inside.exists(a) && !inside.readText(a));
+            inside.setBase(p1);
+            CHECK(inside.exists(a) && inside.readText(a) == "p1-a" && inside.providers(a).size() == 1 && inside.readAllText(a).size() == 1);
+            CHECK(falcon::ResourceManager(inside).readText(a) == "p1-a" && inside.withPacks({p2}).readText(a) == "zip-a" && inside.withPacks({p2}).readAllText(a).size() == 2);
+            falcon::ResourceManager both(base / "assets");
+            const auto own = both.readText(a);
+            both.setBase(p1);
+            CHECK(both.readText(a) == (own ? own : std::optional<std::string>("p1-a")));
+        }
         // Unchanged resources have identical providers, so a reload can skip them.
         CHECK(resources.providers(b) == other.providers(b) && resources.providers(a) != other.providers(a));
 

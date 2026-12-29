@@ -6,7 +6,9 @@
 
 ## Play
 
-**Windows 10 or 11, nothing else needed:** download **[RelativityCraft-Windows.zip](https://github.com/Alfazettalfa/RelativityCraft/releases/latest/download/RelativityCraft-Windows.zip)** (8 MB), open it and double-click `RelativityCraft.exe`. That is the whole game in one file, with its own blocks and pictures inside: no Minecraft, no account, no installation. Worlds and settings are kept in `%LOCALAPPDATA%\RelativityCraft`; to be rid of it, delete that folder and the file.
+**Windows 10 or 11, nothing else needed:** download **[RelativityCraft-Windows.zip](https://github.com/Alfazettalfa/RelativityCraft/releases/latest/download/RelativityCraft-Windows.zip)** (8 MB), open it and double-click `RelativityCraft.exe`. That is the whole game in one file, with its pictures inside: no Minecraft, no account, no installation. Worlds and settings are kept in `%LOCALAPPDATA%\RelativityCraft`; to be rid of it, delete that folder and the file.
+
+* **The first start needs the internet**: the game fetches a table of names, numbers and boxes (2.4 MB) from [Falcon's release](https://github.com/itarqos5/Falcon/releases/tag/v1.2.0), checks it and keeps it. Nothing about you is sent, and later starts need no connection.
 
 * The program is not signed, so Windows may say that it protected your PC: *More info*, then *Run anyway*. You can also build it yourself, below.
 * It needs a graphics card with OpenGL 4 (nearly any since 2012).
@@ -20,6 +22,10 @@ Press space twice to fly, and T to type a command. `/relativity coast on` takes 
 * Lorentz contraction and aberration, Doppler shift and beaming, time dilation for you and for every mob, light delay for everything that moves and every block that changes, and mobs that chase you to where they *see* you.
 * What is exact, what is approximate and how it is all measured: [docs/RELATIVITY.md](docs/RELATIVITY.md).
 
+### Where its look comes from
+
+The pictures of the blocks, items, animals and menus are those of **[Pixel Perfection Community Edition](https://github.com/Athemis/PixelPerfectionCE)** by XSSheep and its contributors ([CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)). Some were recoloured, cut up or put together anew for this game, and what the pack does not have was made from its own pictures; the scripts in `tools/relativity/` say how, and the results are under the same licence. Thank you! The shapes of the blocks, the menus and the words were made for this game. The tables that the first start fetches were taken from Minecraft by Falcon; they are not in this repository and not in the program. The landscape is a simple one of hills and lakes. RelativityCraft is not made by or affiliated with Mojang or Microsoft; Minecraft is their trademark.
+
 RelativityCraft is a fork of **[Falcon](https://github.com/itarqos5/Falcon) by itarqos5** (Apache License 2.0), which is the whole game underneath: the renderer, the worlds, the mobs, all of it written from scratch. Thank you! What was changed here is listed in [MODIFICATIONS.md](MODIFICATIONS.md). Falcon's own README follows; its releases and launcher are Falcon's, without relativity.
 
 To build the one-file game from source (CMake, Ninja, Python and a C++20 compiler):
@@ -29,7 +35,7 @@ cmake --preset release
 cmake --build --preset relativitycraft   # makes dist-relativitycraft/RelativityCraft.exe
 ```
 
-It is made to play with its own stand-in files alone. `Falcon.exe`, from the preset `release`, has relativity too and reads the files of a copy of Minecraft that you own, as Falcon does.
+The first build also fetches the texture pack and the tables (about 5 MB). The one-file game plays with its own files alone. `Falcon.exe`, from the preset `release`, has relativity too and reads the files of a copy of Minecraft that you own, as Falcon does.
 
 ---
 

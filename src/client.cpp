@@ -287,7 +287,7 @@ int Client::run() {
                 kGameVersion);
 
     // ---- find the game assets -------------------------------------------------------------
-    const AssetSearchResult search = locateAssets(options_.assetsDir);
+    const AssetSearchResult search = options_.builtInAssets ? AssetSearchResult{AssetLocation{*options_.assetsDir, "with those inside the program"}, {}} : locateAssets(options_.assetsDir);
     if (!search.location) {
         std::string message = std::string("Could not find the Minecraft ") + kGameVersion +
                               " assets.\n\n";
@@ -404,6 +404,7 @@ int Client::run() {
     // ResourceReloader), so none of them is const; everything else only ever reads them through
     // const references.
     ResourceManager resources(search.location->root);
+    if (options_.builtInAssets) resources.setBase(options_.builtInAssets);
     if (options_.dataDir) resources.setDataRoot(*options_.dataDir);
 
     // ---- start-up loading that needs no OpenGL, on other threads ---------------------------

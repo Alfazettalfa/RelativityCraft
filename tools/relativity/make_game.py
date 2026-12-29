@@ -3,6 +3,9 @@
 
     python tools/relativity/make_game.py <texture pack> <data tables> <out> [game.zip NAME=FILE ...]
 
+get_sources.py fetches the first two. <out> is a whole game folder, for Falcon.exe and for the checks; game.zip is what RelativityCraft.exe carries: the same without the
+data tables, which come from Minecraft and are therefore not handed on (src/stand_in_game.cpp fetches them from Falcon's release).
+
   <texture pack>  Pixel Perfection Community Edition (https://github.com/Athemis/PixelPerfectionCE), by XSSheep and its contributors, CC BY-SA 4.0. The pictures are
                   its own or changed from them (this script says how), and what comes out of here is under the same licence.
   <data tables>   falcon-data-26.3.zip of Falcon's releases, unpacked: names, numbers, boxes and the models of the animals.
@@ -221,7 +224,16 @@ class Game:
 
     def item_picture(self, name, image=None):
         if not self.there(f"item/{name}"):
-            self.save(f"item/{name}", image or self.picture(f"item/{name}"))
+            image = image or self.picture("item/" + ("flower_banner_pattern" if name == "mojang_banner_pattern" else name))  # (no company's sign)
+            if name.startswith("netherite_") and name.endswith(("_sword", "_axe", "_pickaxe", "_shovel", "_hoe")):  # (the pack's glow: here they are of dark metal)
+                image = image.map(lambda r, g, b, a: (*(round(v * (0.35 + 0.65 * light((r, g, b)) / 170)) for v in (84, 76, 80)), a) if r > g + 18 and r > b + 18 and b > 0.45 * r or min(r, g, b) > 200 else (r, g, b, a))
+            self.save(f"item/{name}", image)
+
+    def spawn_egg(self, shell, dots):
+        egg = grey(self.picture("item/egg"), 200)
+        spots = {(7, 3), (8, 3), (7, 4), (4, 7), (5, 7), (5, 8), (9, 6), (10, 6), (10, 7), (11, 7), (7, 8), (7, 9), (8, 9), (3, 10), (4, 10), (4, 11), (10, 10), (11, 10), (11, 11), (7, 12), (8, 12), (6, 5), (9, 13), (5, 13)}
+        shell, dots = egg.tinted(*shell), egg.tinted(*dots)
+        return Image(16, 16, rows=[[(dots if (x, y) in spots else shell).at(x, y) for x in range(16)] for y in range(16)])
 
     def flat(self, name, *layers, held=False, tints=None, model=None):
         self.json(f"models/item/{model or name}.json", dict(parent=f"minecraft:item/{'handheld' if held else 'generated'}", textures={f"layer{k}": f"minecraft:{t}" for k, t in enumerate(layers)}))
@@ -256,7 +268,7 @@ class Game:
         still = self.flat("bow", "item/bow", held=True)
         for name in ("bow", "bow_pulling_0", "bow_pulling_1", "bow_pulling_2"):
             path = self.assets / f"models/item/{name}.json"
-            self.json(f"models/item/{name}.json", {**json.loads(path.read_text()), "display": bow_held})
+            self.json(f"models/item/{name}.json", {**json.loads(pictures.KEPT[path]), "display": bow_held})
         self.shown["bow"] = dict(type="minecraft:condition", property="minecraft:using_item", on_false=still, on_true=dict(type="minecraft:range_dispatch", property="minecraft:use_duration", scale=0.05, fallback=pulls[0], entries=[dict(threshold=0.65, model=pulls[1]), dict(threshold=0.9, model=pulls[2])]))
         for part in ("standby", "arrow", "firework", "pulling_0", "pulling_1", "pulling_2"):
             self.item_picture(f"crossbow_{part}")
@@ -284,10 +296,8 @@ class Game:
                     strider="9c3436 4d494d", trader_llama="eaa430 456296", tropical_fish="ef6915 fff9ef", turtle="e7e7e7 00afaf", vex="7a90a4 e8edf1", villager="563c33 bd8b72", vindicator="959b9b 275e61", wandering_trader="456296 eaa430", witch="340000 51a03e", wither_skeleton="141414 474d4d", wolf="d7d3d3 ceaf96",
                     zoglin="c66e55 e6e6e6", zombie="00afaf 799c65", zombie_horse="315234 97c284", zombie_villager="563c33 799c65", zombified_piglin="ea9393 4c7129")
         rgb = lambda text: tuple(int(text[k:k + 2], 16) for k in (0, 2, 4))
-        egg, spots = self.picture("item/spawn_egg"), self.picture("item/spawn_egg_overlay")
         for animal, pair in eggs.items():
-            base, dots = pair.split()
-            self.item_picture(f"{animal}_spawn_egg", egg.tinted(*rgb(base)).paste(spots.tinted(*rgb(dots)), 0, 0))
+            self.item_picture(f"{animal}_spawn_egg", self.spawn_egg(*map(rgb, pair.split())))
             self.flat(f"{animal}_spawn_egg", f"item/{animal}_spawn_egg")
         # what is drawn like the thing itself
         def special(name, what, base="block/block", **more):
@@ -330,7 +340,7 @@ class Game:
 
 
 def pack(game, target, extras):
-    files = {path.relative_to(game.out).as_posix(): path for path in game.made}
+    files = {path.relative_to(game.out).as_posix(): path for path in game.made if game.assets in path.parents}  # (not the tables, which only pass through here)
     files.update((name, pathlib.Path(file)) for name, file in (extra.split("=", 1) for extra in extras))
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for name in sorted(files):

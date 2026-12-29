@@ -950,27 +950,31 @@ if(TARGET falcon_rc)
     target_sources(falcon_client_licensed PRIVATE $<TARGET_OBJECTS:falcon_rc>)
 endif()
 
-# RelativityCraft: the game in one file, for people who only want to play. It carries stand-in game files made here (tools/relativity/make_placeholder_game.py: nothing
-# of Minecraft's) and plays with those alone, so unlike the two above it needs no copy of the game, no account and no launcher (src/stand_in_game.cpp).
+# RelativityCraft: the game in one file, for people who only want to play. It carries game files of its own (tools/relativity/make_game.py puts them together from a
+# free texture pack, which get_sources.py fetches when this target is built), so unlike the two above it needs no copy of the game, no account and no launcher
+# (src/stand_in_game.cpp).
 #   cmake --build --preset relativitycraft        -> dist-relativitycraft/RelativityCraft.exe
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
     set(STAND_IN_ZIP "${CMAKE_CURRENT_BINARY_DIR}/stand_in_game.zip")
     set(STAND_IN_CPP "${CMAKE_CURRENT_BINARY_DIR}/stand_in_game_data.cpp")
-    set(STAND_IN_TEXTS "LICENSE.txt=${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" "MODIFICATIONS.md=${CMAKE_CURRENT_SOURCE_DIR}/MODIFICATIONS.md"
-        "THIRD_PARTY_LICENSES.txt=${CMAKE_CURRENT_SOURCE_DIR}/docs/THIRD_PARTY_LICENSES.txt")
+    set(STAND_IN_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/game_sources")
+    set(STAND_IN_TEXTS "licences/LICENSE.txt=${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" "licences/MODIFICATIONS.md=${CMAKE_CURRENT_SOURCE_DIR}/MODIFICATIONS.md"
+        "licences/THIRD_PARTY_LICENSES.txt=${CMAKE_CURRENT_SOURCE_DIR}/docs/THIRD_PARTY_LICENSES.txt" "licences/PIXEL_PERFECTION_CC_BY_SA_4.0.md=${STAND_IN_SOURCES}/pack/LICENSE.md")
+    file(GLOB STAND_IN_SCRIPTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/relativity/*.py")
     add_custom_command(
         OUTPUT "${STAND_IN_CPP}"
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/relativity/make_placeholder_game.py" "${CMAKE_CURRENT_BINARY_DIR}/stand_in_game" "${STAND_IN_ZIP}" ${STAND_IN_TEXTS}
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/relativity/get_sources.py" "${STAND_IN_SOURCES}"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/relativity/make_game.py" "${STAND_IN_SOURCES}/pack" "${STAND_IN_SOURCES}/tables" "${CMAKE_CURRENT_BINARY_DIR}/game" "${STAND_IN_ZIP}" ${STAND_IN_TEXTS}
         COMMAND falcon_make_blob "${STAND_IN_ZIP}" "${STAND_IN_CPP}" "falcon/stand_in_game.hpp" "falcon::kStandInGameZip" "falcon::kStandInGameZipSize"
-        DEPENDS falcon_make_blob "${CMAKE_CURRENT_SOURCE_DIR}/tools/relativity/make_placeholder_game.py" "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
+        DEPENDS falcon_make_blob ${STAND_IN_SCRIPTS} "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
                 "${CMAKE_CURRENT_SOURCE_DIR}/MODIFICATIONS.md" "${CMAKE_CURRENT_SOURCE_DIR}/docs/THIRD_PARTY_LICENSES.txt"
-        COMMENT "Making the stand-in game files"
+        COMMENT "Putting the game files together (the first time it fetches a texture pack and the data tables, about 5 MB)"
         VERBATIM
     )
     add_executable(relativitycraft EXCLUDE_FROM_ALL src/main.cpp src/stand_in_game.cpp "${STAND_IN_CPP}")
     target_compile_definitions(relativitycraft PRIVATE FALCON_STAND_IN_GAME=1)
-    target_link_libraries(relativitycraft PRIVATE falcon::core falcon_warnings)
+    target_link_libraries(relativitycraft PRIVATE falcon::core nlohmann_json::nlohmann_json falcon_warnings)
     set_target_properties(relativitycraft PROPERTIES OUTPUT_NAME "RelativityCraft" RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/dist-relativitycraft")
     if(MINGW)
         target_link_options(relativitycraft PRIVATE -static)

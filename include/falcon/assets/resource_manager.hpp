@@ -33,6 +33,8 @@ public:
     // folder that holds the assets folder; --data points it somewhere else (the launcher downloads the assets itself).
     [[nodiscard]] const std::filesystem::path& dataRoot() const { return dataRoot_; }
     void setDataRoot(std::filesystem::path dir) { dataRoot_ = std::move(dir); }
+    // Base assets that are not in the folder (the ones inside RelativityCraft.exe): looked in for what the folder does not have. Set before anything is read.
+    void setBase(std::shared_ptr<const ResourceSource> base) { base_ = std::move(base); }
     // Where the file would be in the base assets (ignores packs).
     [[nodiscard]] std::filesystem::path resolve(const ResourceLocation& loc) const;
 
@@ -55,15 +57,19 @@ public:
     [[nodiscard]] ResourceManager withPacks(PackList packs) const {
         ResourceManager other(root_, std::move(packs));
         other.dataRoot_ = dataRoot_;
+        other.base_ = base_;
         return other;
     }
 
 private:
     using Snapshot = std::shared_ptr<const PackList>;
     [[nodiscard]] Snapshot snapshot() const;
+    [[nodiscard]] std::optional<std::vector<unsigned char>> readBase(const ResourceLocation& loc) const;
+    [[nodiscard]] bool baseHas(const ResourceLocation& loc) const;
 
     std::filesystem::path root_;
     std::filesystem::path dataRoot_;
+    std::shared_ptr<const ResourceSource> base_;
     mutable std::mutex mutex_;
     Snapshot packs_;
 };

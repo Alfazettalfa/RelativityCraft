@@ -11,7 +11,7 @@ ResourceManager::ResourceManager(fs::path assetsRoot, PackList packs)
     : root_(std::move(assetsRoot)), dataRoot_(root_.parent_path()), packs_(std::make_shared<const PackList>(std::move(packs))) {}
 
 ResourceManager::ResourceManager(const ResourceManager& other)
-    : root_(other.root_), dataRoot_(other.dataRoot_), packs_(other.snapshot()) {}
+    : root_(other.root_), dataRoot_(other.dataRoot_), base_(other.base_), packs_(other.snapshot()) {}
 
 ResourceManager::Snapshot ResourceManager::snapshot() const {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -40,12 +40,21 @@ std::optional<std::vector<unsigned char>> readFile(const fs::path& file) {
 
 }  // namespace
 
+std::optional<std::vector<unsigned char>> ResourceManager::readBase(const ResourceLocation& loc) const {
+    if (auto bytes = readFile(resolve(loc)); bytes || !base_) return bytes;
+    return base_->read(loc);
+}
+
+bool ResourceManager::baseHas(const ResourceLocation& loc) const {
+    std::error_code ec;
+    return fs::is_regular_file(resolve(loc), ec) || (base_ && base_->contains(loc));
+}
+
 bool ResourceManager::exists(const ResourceLocation& loc) const {
     for (const auto& pack : *snapshot()) {
         if (pack->contains(loc)) return true;
     }
-    std::error_code ec;
-    return fs::is_regular_file(resolve(loc), ec);
+    return baseHas(loc);
 }
 
 std::optional<std::vector<unsigned char>> ResourceManager::readBytes(const ResourceLocation& loc) const {
@@ -53,7 +62,7 @@ std::optional<std::vector<unsigned char>> ResourceManager::readBytes(const Resou
     for (auto it = packs->rbegin(); it != packs->rend(); ++it) {  // highest priority first
         if (auto bytes = (*it)->read(loc)) return bytes;
     }
-    return readFile(resolve(loc));
+    return readBase(loc);
 }
 
 std::optional<std::string> ResourceManager::readText(const ResourceLocation& loc) const {
@@ -64,7 +73,7 @@ std::optional<std::string> ResourceManager::readText(const ResourceLocation& loc
 
 std::vector<std::string> ResourceManager::readAllText(const ResourceLocation& loc) const {
     std::vector<std::string> texts;
-    if (const auto base = readFile(resolve(loc))) texts.emplace_back(base->begin(), base->end());
+    if (const auto base = readBase(loc)) texts.emplace_back(base->begin(), base->end());
     for (const auto& pack : *snapshot()) {
         if (const auto bytes = pack->read(loc)) texts.emplace_back(bytes->begin(), bytes->end());
     }
@@ -73,8 +82,7 @@ std::vector<std::string> ResourceManager::readAllText(const ResourceLocation& lo
 
 std::vector<const void*> ResourceManager::providers(const ResourceLocation& loc) const {
     std::vector<const void*> who;
-    std::error_code ec;
-    if (fs::is_regular_file(resolve(loc), ec)) who.push_back(nullptr);
+    if (baseHas(loc)) who.push_back(nullptr);
     for (const auto& pack : *snapshot()) {
         if (pack->contains(loc)) who.push_back(pack.get());
     }

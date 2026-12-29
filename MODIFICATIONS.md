@@ -7,7 +7,8 @@ RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Fa
 * **Memory corruption** by thread-local objects with destructors on the same builds: they are pointers now.
 * **Chunks and edited sections that were drawn late or never**: a parked worker thread could swallow the wake-up of a job. See `include/falcon/util/priority_pool.hpp`.
 * **A picture that is missing** from the game's files or a resource pack is drawn as the magenta and black "missing texture" and said in the log. It closed the game before.
-* **RelativityCraft.exe**, the game in one file with stand-in game files of its own: see `src/stand_in_game.cpp`.
+* **A hang of the graphics card** while relativity is on: the world is no longer drawn with one indirect call for many sections then. See `src/render/world_renderer.cpp`.
+* **RelativityCraft.exe**, the game in one file with game files of its own: see `src/stand_in_game.cpp` and `tools/relativity/make_game.py`.
 * Recordings (`--record`) never open an error window, and scripted worlds can have game rules and timed edits.
 
 ## New files
@@ -29,8 +30,15 @@ RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Fa
 * `src/util/relativity.cpp`
 * `src/world/mob_senses.cpp`
 * `tests/test_logic_relativity.cpp`
+* `tools/relativity/block_list.py`
+* `tools/relativity/block_shapes.py`
+* `tools/relativity/game_looks.py`
+* `tools/relativity/get_sources.py`
+* `tools/relativity/make_game.py`
 * `tools/relativity/make_placeholder_game.py`
 * `tools/relativity/measure.py`
+* `tools/relativity/newer_blocks.py`
+* `tools/relativity/pictures.py`
 * `tools/relativity/pixels.py`
 
 ## Changed files
@@ -41,6 +49,8 @@ RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Fa
 * `README.md`
 * `cmake/legacy_tls.cmake`
 * `docs/CLIENT.md`
+* `include/falcon/assets/resource_manager.hpp`
+* `include/falcon/assets/zip_archive.hpp`
 * `include/falcon/client.hpp`
 * `include/falcon/game/game_options.hpp`
 * `include/falcon/game/game_session.hpp`
@@ -59,6 +69,7 @@ RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Fa
 * `include/falcon/util/priority_pool.hpp`
 * `include/falcon/world/mob.hpp`
 * `include/falcon/world/player.hpp`
+* `src/assets/resource_manager.cpp`
 * `src/client.cpp`
 * `src/client_options.cpp`
 * `src/d3d11/d3d11_core.cpp`
@@ -97,11 +108,13 @@ RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Fa
 * `src/world/features.cpp`
 * `src/world/mob.cpp`
 * `src/world/mob_brain.hpp`
+* `src/world/mob_special.cpp`
 * `src/world/player.cpp`
 * `src/world/player_movement.cpp`
 * `src/worldgen/density.cpp`
 * `src/worldgen/lod_surface.cpp`
 * `tests/CMakeLists.txt`
+* `tests/test_client_options_world.cpp`
 * `tests/test_client_player_world.cpp`
 * `tests/test_logic.cpp`
 * `tests/test_logic.hpp`

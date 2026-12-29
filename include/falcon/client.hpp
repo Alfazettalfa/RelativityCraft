@@ -1,10 +1,12 @@
 #pragma once
 
+#include "falcon/assets/resource_source.hpp"
 #include "falcon/gfx/graphics_api.hpp"
 
 #include <array>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -80,7 +82,8 @@ struct ScriptedBossBar {
 struct ClientOptions {
     std::optional<std::filesystem::path> assetsDir;  // --assets <dir>
     std::optional<std::filesystem::path> dataDir;    // --data <dir>: the game's exported data (registries.json, ...); default: next to the assets folder
-    bool standIn = false;                            // RelativityCraft.exe, which plays with the stand-in files it carries (stand_in_game.hpp): no servers, a slow light from the start
+    bool standIn = false;                            // RelativityCraft.exe, which plays with the files it carries (stand_in_game.hpp): no servers, a slow light from the start
+    std::shared_ptr<const ResourceSource> builtInAssets;  // ... and those files, read from inside the program: no folder has to be found then
     bool borderless = false;                         // --borderless: no title bar or frame (the top edge of the window moves it)
     std::optional<std::string> language;             // --language <code>: start in this language (e.g. de_de)
     std::optional<std::string> username;             // --username <name>: the player's name (the launcher passes the account's)

@@ -379,11 +379,9 @@ def items(game, toned):
     more = dict(allay="00daff 00adff", armadillo="ad716d 824848", axolotl="fbc1e3 a62d74", bogged="8a9c72 314d1b", breeze="af94df 9166df", camel="fcc369 cb9337", copper_golem="d77b5a 6a3d2c", creaking="5f5f5f fc7812", frog="d07444 ffc77c", glow_squid="095656 85f1bc", goat="a5947c 55493e", iron_golem="dbcdc1 74a332",
                 snow_golem="d9f2f2 81a4a4", sniffer="871e09 25ab70", tadpole="6d533d 160a00", warden="0f4649 39d6e0", ender_dragon="1c1c1c e079fa", wither="141414 4d72a0", parched="b8a888 7a6a52", camel_husk="8a7a62 5a4c3a", happy_ghast="f9f9f9 a0c8f0", nautilus="d8b090 a05038", zombie_nautilus="6a8a70 38504a", sulfur_cube="e8d640 b0a028")
     rgb = lambda text: tuple(int(text[k:k + 2], 16) for k in (0, 2, 4))
-    egg, spots = game.picture("item/spawn_egg"), game.picture("item/spawn_egg_overlay")
     for animal, pair in more.items():
-        base, dots = pair.split()
         if f"{animal}_spawn_egg" in game.items:
-            game.item_picture(f"{animal}_spawn_egg", egg.tinted(*rgb(base)).paste(spots.tinted(*rgb(dots)), 0, 0))
+            game.item_picture(f"{animal}_spawn_egg", game.spawn_egg(*map(rgb, pair.split())))
             game.flat(f"{animal}_spawn_egg", f"item/{animal}_spawn_egg")
 
 

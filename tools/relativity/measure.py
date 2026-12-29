@@ -56,9 +56,9 @@ class Lab:
             (folder / "path.txt").write_text("".join(f"{t} {' '.join(map(str, path(t)))}\n" for t in range(-3, 400)), encoding="utf-8")
             command += ["--cam-path", folder / "path.txt", "--cam", ",".join(map(str, path(0)))]
         for attempt in range(3):  # (a run that dies is said out loud and tried again: a measurement is of the runs that finish)
-            try:
+            try:  # (FALCON_FRAME_AHEAD: without it a hidden game queues a thousand frames in the driver before the first one is read)
                 with FLIGHTS:
-                    done = subprocess.run([str(c) for c in command], capture_output=True, text=True, errors="replace", timeout=90, env=dict(os.environ, FALCON_NO_PACING="1", FALCON_LOG_DIR=str(folder)))
+                    done = subprocess.run([str(c) for c in command], capture_output=True, text=True, errors="replace", timeout=90, env=dict(os.environ, FALCON_NO_PACING="1", FALCON_FRAME_AHEAD="2", FALCON_LOG_DIR=str(folder)))
             except subprocess.TimeoutExpired as late:  # (a crash on a thread of the game's leaves its window standing)
                 done = subprocess.CompletedProcess(command, 0xDEAD, str(late.stdout or ""), "")
             if done.returncode == 0:

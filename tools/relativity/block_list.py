@@ -136,6 +136,7 @@ def describe(s):
     s.tall("tall_grass", True)
     s.tall("large_fern", True)
     s.tall("sunflower", bottom="sunflower_bottom", top="sunflower_front")
+    s.models.pop("block/sunflower_top")  # (its flower stands in front of the stem)
     s.model("sunflower_top", {"cross": "sunflower_top", "front": "sunflower_front", "back": "sunflower_back", "particle": "sunflower_front"}, ambientocclusion=False, elements=[
         box((0.8, 0, 8), (15.2, 8, 8), {"north": ("#cross", [0, 8, 16, 16]), "south": ("#cross", [0, 8, 16, 16])}, ("y", 45, (8, 8, 8), 1), False),
         box((8, 0, 0.8), (8, 8, 15.2), {"east": ("#cross", [0, 8, 16, 16]), "west": ("#cross", [0, 8, 16, 16])}, ("y", 45, (8, 8, 8), 1), False),
