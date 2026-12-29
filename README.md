@@ -12,7 +12,7 @@
 * It needs a graphics card with OpenGL 4 (nearly any since 2012).
 * From a clone: double-click `play.cmd`, which fetches the same file and starts it.
 
-Press space twice to fly, and T to type a command. `/relativity coast on` takes away the drag of the air, so holding W makes you ever faster. `/relativity boost 90%` shoots you off the way you look, `/relativity stop` stops you, and `/lightspeed 5` makes light so slow that walking is enough. Watch the animals: green ones turn orange as they walk away and blue as they come.
+Press space twice to fly, and T to type a command. `/relativity coast on` takes away the top speed: hold W and get ever faster, let go and you stop. `/relativity boost 90%` shoots you off the way you look, S or `/relativity stop` stops you, and `/lightspeed 5` makes light so slow that walking is enough. Fly away from a blue block: it turns green, yellow, red and then black.
 
 ## What it does
 

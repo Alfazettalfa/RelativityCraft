@@ -1,4 +1,6 @@
 #include "falcon/world/player.hpp"
+
+#include "falcon/util/relativity.hpp"
 #include "player_internal.hpp"
 
 #include "falcon/game/effect_rules.hpp"
@@ -102,12 +104,12 @@ float Player::blockJumpFactor() {
 void Player::jumpFromGround() {
     const float power = static_cast<float>(attributes.jumpStrength) * 1.0f * blockJumpFactor() + 0.0f;
     if (power <= 1.0E-5f) return;
-    vy = std::max(static_cast<double>(power), vy);
     if (sprinting) {
         const float r = yaw * kDegToRad;
         vx += static_cast<double>(-mthSin(r)) * 0.2;
         vz += static_cast<double>(mthCos(r)) * 0.2;
     }
+    vy = std::max(relativity::jumpMomentum(static_cast<double>(power), effectGravity(attributes.gravity, slowFalling), 0.98, std::hypot(vx, vz)), vy);
 }
 
 bool Player::onClimbable() {
@@ -268,7 +270,7 @@ bool Player::tryToStartFallFlying() {
 void Player::travelInAir(Vec3 input) {
     const BlockRegistry& registry = blockRegistry();
     const BlockPos below = getOnPos(0.500001f);
-    const float friction = onGround && !(flying && coasting) ? computeModifiedFriction(registry.state(blockAt(below.x, below.y, below.z)).friction, static_cast<float>(attributes.frictionModifier)) : 1.0f;
+    const float friction = onGround ? computeModifiedFriction(registry.state(blockAt(below.x, below.y, below.z)).friction, static_cast<float>(attributes.frictionModifier)) : 1.0f;
     const Vec3 v = handleRelativeFrictionAndCalculateMovement(input, friction);
     double ny = v.y;
     // LivingEntity.getEffectiveGravity: slow falling makes the fall a hundredth of the usual, so the body drifts down.
@@ -281,7 +283,7 @@ void Player::travelInAir(Vec3 input) {
         ny = 0.0;
     }
     const float airDragModifier = static_cast<float>(attributes.airDragModifier);
-    const float airDrag = flying && coasting ? 1.0f : computeModifiedFriction(0.91f, airDragModifier);
+    const float airDrag = computeModifiedFriction(0.91f, airDragModifier);
     const float horizontal = friction * airDrag;
     const float vertical = computeModifiedFriction(0.98f, airDragModifier);
     vx = v.x * static_cast<double>(horizontal);
@@ -380,13 +382,65 @@ void Player::travel(Vec3 input) {
             travelInAir(in);
         }
     };
-    if (flying) {
-        const double savedY = vy;
+    if (flying && relativity::enabled() && (coasting || cruising)) {
+        flyRocket(input);
+    } else if (flying) {
+        const double own = ownTime(), before = vy, bx = vx, bz = vz;
         livingTravel(input);
-        vy = coasting ? savedY : savedY * 0.6;
+        // Flying goes by the flier's own clock: a tick of the world is less than a tick of theirs, and pushes and brakes them by that much less. (Else the
+        // faster they were, the more abruptly it would start and stop.) The top momentum is what it always was.
+        const double kept = std::pow(static_cast<double>(computeModifiedFriction(0.91f, static_cast<float>(attributes.airDragModifier))), own - 1.0);
+        if (own < 1.0 && !horizontalCollision && !onGround) {
+            const double push = static_cast<double>(computeModifiedFriction(0.91f, static_cast<float>(attributes.airDragModifier)));
+            vx = (bx + (vx / push - bx) * own) * push * kept;
+            vz = (bz + (vz / push - bz) * own) * push * kept;
+        }
+        vy = before * std::pow(0.6, own);
     } else {
         livingTravel(input);
     }
+}
+
+double Player::ownTime() const { return relativity::coordinateFactorPerTick(vx, vy, vz); }
+
+// Flying with no top speed. While keys are held the rocket pushes with one and the same force, felt by the flier, the way they look (W and S), aside or
+// up and down: the speed goes ever closer to that of light. It is steered and stopped by the flier's own clock, so it feels the same at every speed, and
+// it never pushes harder than takes them to three quarters of the speed of light in a second of theirs, however slow light is.
+void Player::flyRocket(Vec3 input) {
+    const double c = relativity::speedOfLight() / 20.0;  // blocks a tick
+    const float pitchRad = pitch * kDegToRad, yawRad = yaw * kDegToRad;
+    const double level = static_cast<double>(mthCos(pitchRad)), sn = static_cast<double>(mthSin(yawRad)), cs = static_cast<double>(mthCos(yawRad));
+    const double up = (keys_.jump ? 1.0 : 0.0) - (keys_.shift ? 1.0 : 0.0);
+    Vec3 push = {input.x * cs - input.z * sn * level, up - input.z * static_cast<double>(mthSin(pitchRad)), input.z * cs * level + input.x * sn};
+    const double strength = std::sqrt(push.lengthSqr());
+    double momentum = std::sqrt(vx * vx + vy * vy + vz * vz) / c;  // over m c
+    const double own = 0.05 / std::sqrt(1.0 + momentum * momentum);  // seconds of the flier in a tick of the world
+    double rapidity = std::asinh(momentum);
+    Vec3 way = momentum > 1.0e-9 ? Vec3{vx / (momentum * c), vy / (momentum * c), vz / (momentum * c)} : push;
+    if (strength > 1.0e-6) {
+        push = {push.x / strength, push.y / strength, push.z / strength};
+        if (momentum <= 1.0e-9) way = push;
+        const double along = way.x * push.x + way.y * push.y + way.z * push.z;
+        if (along < 0.0) {  // against the way it goes: this brakes
+            cruising = false;
+            rapidity = std::max(0.0, (rapidity + 1.0) * std::exp(-2.5 * own) - 1.0);
+            if (rapidity == 0.0) way = push;
+        } else {
+            rapidity += std::min(1.0, 1.0 / relativity::speedOfLight() * 20.0) * (sprinting ? 2.0 : 1.0) * own;
+            const double turn = 1.0 - std::exp(-4.0 * own);  // what is aside of the push dies away
+            way = {way.x + (push.x - way.x) * turn, way.y + (push.y - way.y) * turn, way.z + (push.z - way.z) * turn};
+            const double size = std::sqrt(way.lengthSqr());
+            way = {way.x / size, way.y / size, way.z / size};
+        }
+    } else if (!cruising) {
+        rapidity = std::max(0.0, (rapidity + 1.0) * std::exp(-2.5 * own) - 1.0);
+    }
+    momentum = std::sinh(std::min(rapidity, 14.5)) * c;  // (e^14.5: as near to light as the numbers can tell)
+    vx = way.x * momentum;
+    vy = way.y * momentum;
+    vz = way.z * momentum;
+    moveSelf({vx, vy, vz});
+    if (horizontalCollision || verticalCollision) cruising = false;
 }
 
 void Player::updateBob() {
@@ -397,7 +451,8 @@ void Player::updateBob() {
 
 // The player's tick and everything it calls, in order.
 void Player::aiStep(const PlayerInput& input) {
-    if (sprintTriggerTime_ > 0) --sprintTriggerTime_;
+    const double own = ownTime();
+    sprintTriggerTime_ = std::max(0.0, sprintTriggerTime_ - own);
     const bool wasJumping = keys_.jump;
     const bool wasShift = keys_.shift;
     const bool hadForwardImpulse = hasForwardImpulse();
@@ -408,10 +463,10 @@ void Player::aiStep(const PlayerInput& input) {
 
     // Sprint: a double tap of forward within the window, or the sprint key; it stops when forward does.
     const bool slowDueToItem = usingItem && !useItemCanSprint;
-    if (wasShift || slowDueToItem || keys_.backward) sprintTriggerTime_ = 0;
+    if (wasShift || slowDueToItem || keys_.backward) sprintTriggerTime_ = 0.0;
     if (canStartSprinting()) {
         if (!hadForwardImpulse) {
-            if (sprintTriggerTime_ > 0) {
+            if (sprintTriggerTime_ > 0.0) {
                 sprinting = true;
             } else {
                 sprintTriggerTime_ = sprintWindow;
@@ -436,13 +491,13 @@ void Player::aiStep(const PlayerInput& input) {
                 toggled = true;
             }
         } else if (!wasJumping && keys_.jump) {
-            if (jumpTriggerTime_ == 0) {
-                jumpTriggerTime_ = 7;
+            if (jumpTriggerTime_ <= 0.0) {
+                jumpTriggerTime_ = 7.0;
             } else if (!isSwimming()) {
                 flying = !flying;
                 if (flying && onGround) jumpFromGround();
                 toggled = true;
-                jumpTriggerTime_ = 0;
+                jumpTriggerTime_ = 0.0;
             }
         }
     }
@@ -457,11 +512,13 @@ void Player::aiStep(const PlayerInput& input) {
     if (inWater && keys_.shift && !flying) vy += -0.03999999910593033;  // sink
     if (flying) {
         const int dy = (keys_.shift ? -1 : 0) + (keys_.jump ? 1 : 0);
-        if (dy != 0) vy += static_cast<double>(static_cast<float>(dy) * effectiveFlyingSpeedOfAbilities() * 3.0f);
+        const bool rocket = relativity::enabled() && (coasting || cruising);  // (which has its own way up and down)
+        if (dy != 0 && !rocket) vy += static_cast<double>(static_cast<float>(dy) * effectiveFlyingSpeedOfAbilities() * 3.0f) * own;
     }
 
     updateBob();
-    if (jumpTriggerTime_ > 0) --jumpTriggerTime_;
+    jumpTriggerTime_ = std::max(0.0, jumpTriggerTime_ - own);
+    if (!flying) cruising = false;
     if (flying) resetFallDistance();
 
     // LivingEntity.aiStep
@@ -469,11 +526,12 @@ void Player::aiStep(const PlayerInput& input) {
     double tx = vx;
     double ty = vy;
     double tz = vz;
-    if (tx * tx + tz * tz < 9.0E-6) {  // a drift too small to see is stopped
+    const bool startingSlowly = flying && relativity::enabled();  // (when light is slow a flight begins with less than that a tick)
+    if (tx * tx + tz * tz < 9.0E-6 && !startingSlowly) {  // a drift too small to see is stopped
         tx = 0.0;
         tz = 0.0;
     }
-    if (std::abs(ty) < 0.003) ty = 0.0;
+    if (std::abs(ty) < 0.003 && !startingSlowly) ty = 0.0;
     vx = tx;
     vy = ty;
     vz = tz;

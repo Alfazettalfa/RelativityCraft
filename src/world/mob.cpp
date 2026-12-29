@@ -2248,7 +2248,7 @@ void Mobs::moveMob(Mob& m, const MobTick& in) {
         if (m.inWater && (m.wantsJump || eyesUnderWater)) {
             m.vy += 0.04;  // FloatGoal / JumpControl: it paddles up
         } else if (m.wantsJump && m.onGround) {
-            m.vy = 0.42 * static_cast<double>(registry.state(level.block(fl(m.x), fl(m.y - 0.5), fl(m.z))).jumpFactor);
+            m.vy = relativity::jumpMomentum(0.42 * static_cast<double>(registry.state(level.block(fl(m.x), fl(m.y - 0.5), fl(m.z))).jumpFactor), 0.08, 0.98, std::hypot(m.vx, m.vz));
         }
         if ((sp.traits & kMobClimbs) != 0 && m.horizontalCollision && m.target != 0) m.vy = std::max(m.vy, 0.2);  // a spider climbs a wall
         // (and Strider.setSuffocating: a strider out of the lava shivers along at two thirds of its pace)
@@ -2264,7 +2264,7 @@ void Mobs::moveMob(Mob& m, const MobTick& in) {
         if (reins && m.mount.jumpPending > 0.0f && m.onGround) {  // AbstractHorse.executeRidersJump
             const double scale = static_cast<double>(m.mount.jumpPending);
             const float jumpFactor = registry.state(level.block(fl(m.x), fl(m.y - 0.5), fl(m.z))).jumpFactor;
-            m.vy = static_cast<double>(m.mount.jumpStrength) * scale * static_cast<double>(jumpFactor);
+            m.vy = relativity::jumpMomentum(static_cast<double>(m.mount.jumpStrength) * scale * static_cast<double>(jumpFactor), 0.08, 0.98, std::hypot(m.vx, m.vz));
             if (ahead > 0.0) {  // (and a push forward)
                 m.vx += fx * 0.4 * scale;
                 m.vz += fz * 0.4 * scale;

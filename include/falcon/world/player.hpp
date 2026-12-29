@@ -78,7 +78,8 @@ public:
 
     bool onGround = false;
     bool flying = false;     // creative flight (abilities.flying)
-    bool coasting = false;   // ... without the drag of the air: pushes add up (relativity's rocket)
+    bool coasting = false;   // ... with no top speed: it gets faster as long as a key is held (relativity's rocket, flyRocket)
+    bool cruising = false;   // ... and keeps the speed it was given (/relativity boost) until it is steered back or lands
     bool canFly = false;     // abilities.mayfly: creative and spectator
     bool spectator = false;  // no collision, always flying
     bool inWater = false;    // the body touches water
@@ -285,8 +286,10 @@ private:
     float zza_ = 0.0f;
     bool jumping_ = false;
     int noJumpDelay_ = 0;
-    int jumpTriggerTime_ = 0;
-    int sprintTriggerTime_ = 0;
+    double jumpTriggerTime_ = 0.0;    // (in ticks of the player's own clock, by which the fingers go)
+    double sprintTriggerTime_ = 0.0;
+    [[nodiscard]] double ownTime() const;  // how much of the player's own time a tick of the world is: 1 / gamma
+    void flyRocket(Vec3 input);
 
     bool verticalCollisionBelow_ = false;
     bool minorHorizontalCollision_ = false;

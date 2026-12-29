@@ -61,7 +61,7 @@ void main() {
         fog = max(fog, clamp((vDist - uFogRange.x) / span1, 0.0, 1.0));
     if (span2 > 0.0)
         fog = max(fog, clamp((vDist - uEnvFog.x) / span2, 0.0, 1.0));
-    frag = vec4(mix(REL_SURFACE(lit, uLight, REL_SKY_PART(uLight)), REL_HAZE(uFogColor), fog), 1.0);
+    frag = vec4(mix(REL_COLOR(lit * uLight), REL_HAZE(uFogColor), fog), 1.0);
 }
 )";
 

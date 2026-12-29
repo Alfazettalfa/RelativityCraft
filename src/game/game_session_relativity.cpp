@@ -297,21 +297,22 @@ bool GameSession::relativityCommand(const std::string& line) {
             player_.vx = look[0] * w;
             player_.vy = look[1] * w;
             player_.vz = look[2] * w;
-            services_.options.relativityCoast = n > 0.0 || services_.options.relativityCoast;
+            player_.cruising = n > 0.0;  // (it keeps this speed until S is pressed)
             char text[160];
-            std::snprintf(text, sizeof text, "Off you go at %s of the speed of light (Lorentz factor %.4g). /relativity stop stops you", relativity::speedText(n).c_str(), relativity::gammaOf(n));
+            std::snprintf(text, sizeof text, "Off you go at %s of the speed of light (Lorentz factor %.4g). S or /relativity stop stops you", relativity::speedText(n).c_str(), relativity::gammaOf(n));
             addChatMessage(text);
         }
         return true;
     }
     if (what == "stop") {
         player_.vx = player_.vy = player_.vz = 0.0;
+        player_.cruising = false;
         addChatMessage("Stopped");
         return true;
     }
     if (what == "coast" && (value == "on" || value == "off")) {
         services_.options.relativityCoast = value == "on";
-        addChatMessage(value == "on" ? "Flying without air drag: every push adds up, and nothing slows you down but a push the other way" : "Flying with the game's air drag");
+        addChatMessage(value == "on" ? "Flying with no top speed: hold W and get ever faster, let go and you stop" : "Flying at the game's usual speeds");
         return true;
     }
     if (what == "beaming" && number(value, n) && n >= 0.0 && n <= 1.0) {
@@ -322,13 +323,22 @@ bool GameSession::relativityCommand(const std::string& line) {
         addChatMessage(text);
         return true;
     }
+    if (what == "invisible" && number(value, n) && n >= 0.0 && n <= 1.0) {
+        services_.options.relativityInvisible = n;
+        relativity::setInvisible(n);
+        char text[120];
+        std::snprintf(text, sizeof text, n > 0.0 ? "Things send back %.0f%% as much infrared and ultraviolet as light" : "Things are black in the infrared and the ultraviolet", n * 100.0);
+        addChatMessage(text);
+        return true;
+    }
     if (what == "show" && (value == "on" || value == "off")) {
         services_.options.relativityHud = value == "on";
         return true;
     }
     if (what.empty()) addChatMessage(relativity::enabled() ? relativityLine() : "Light is instant: relativity is off");
     for (const char* help : {"§7/relativity speed <blocks per second>|off  (or /lightspeed <n>): how fast light goes", "§7/relativity boost <99.9999%|0.9>: fly the way you look, that fast",
-                             "§7/relativity stop", "§7/relativity coast on|off: flying without air drag", "§7/relativity beaming <0..1>: how much of the brightness change is shown",
+                             "§7/relativity stop", "§7/relativity coast on|off: flying with no top speed, ever faster while you hold W", "§7/relativity beaming <0..1>: how much of the brightness change is shown",
+                             "§7/relativity invisible <0..1>: how bright things are in infrared and ultraviolet (0: black)",
                              "§7/relativity show on|off: the line with your speed"}) {
         addChatMessage(help);
     }

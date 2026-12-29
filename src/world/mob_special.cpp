@@ -3,6 +3,8 @@
 
 #include "falcon/world/block_registry.hpp"
 
+#include "falcon/util/relativity.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <optional>
@@ -38,7 +40,7 @@ void cube(MobActs& a) {
             const double push = 0.2 + 0.05 * static_cast<double>(m.size);
             m.vx = -std::sin(yaw) * push;
             m.vz = std::cos(yaw) * push;
-            m.vy = 0.42 + (magma ? 0.1 * static_cast<double>(m.size) : 0.0);
+            m.vy = relativity::jumpMomentum(0.42 + (magma ? 0.1 * static_cast<double>(m.size) : 0.0), 0.08, 0.98, push);
             a.sound(m.size > 1 ? (magma ? "entity.magma_cube.jump" : "entity.slime.jump") : (magma ? "entity.magma_cube.squish_small" : "entity.slime.jump_small"),
                     0.4f * static_cast<float>(m.size), (a.random() - a.random()) * 0.2f + 1.0f);
         }

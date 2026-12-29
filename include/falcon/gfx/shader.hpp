@@ -25,7 +25,7 @@ private:
     gl::GLuint id_ = 0;
     // The uniforms of the relativity library (util/relativity.hpp), when the program has it: use() brings them up to date.
     struct Relativity {
-        gl::GLint momentum = -1, gamma = -1, beaming = -1, source = -1, sourceMomentum = -1, distance = -1, blockShare = -1;
+        gl::GLint momentum = -1, gamma = -1, beaming = -1, source = -1, sourceMomentum = -1, distance = -1;
         mutable unsigned revision = 0;
     };
     Relativity relativity_;

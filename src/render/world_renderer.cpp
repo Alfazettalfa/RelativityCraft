@@ -269,7 +269,7 @@ void main() {
     // The game's fog is the larger of the render distance's and the medium's (water's: it starts at the eyes and ends 24 to 96 blocks on).
     // (each range is (start, 1 / (end - start)), so a fragment needs two multiplies, not two divisions)
     float fog = max(clamp((vDist - uFogRange.x) * uFogRange.y, 0.0, 1.0), clamp((vDist - uEnvFog.x) * uEnvFog.y, 0.0, 1.0));
-    frag = vec4(mix(REL_SURFACE(c.rgb * vTint, lightColor(vLight.x, blockLight), lightColor(vLight.x, 0.0)), REL_HAZE(uFogColor), fog), c.a * vFade);
+    frag = vec4(mix(REL_COLOR(c.rgb * vTint * lightColor(vLight.x, blockLight)), REL_HAZE(uFogColor), fog), c.a * vFade);
 }
 )";
 
@@ -324,23 +324,23 @@ void main() {
         vec3 a = abs(d);
         vec2 uv = a.x > a.y && a.x > a.z ? d.zy / a.x : (a.y > a.z ? d.xz / a.y : d.xy / a.z);
         frag = vec4(textureLod(uCelestial, fract((uv * 0.5 + 0.5) * 16.0), 0.0).rgb * (40.0 / 255.0), 1.0);
-        frag.rgb = REL_SKY_COLOR(frag.rgb, vec3(0.0), seen);
+        frag.rgb = REL_SKY_COLOR(frag.rgb, seen);
         return;
     }
     float t = clamp(d.y, 0.0, 1.0);
     vec3 color = mix(uHorizon, uZenith, sqrt(t));
     // Most pixels are the plain gradient: no stars, no sunrise, and well away from the sun and the moon.
     if (uStars <= 0.0 && uGlow.a <= 0.0 && abs(dot(d, uSunDir)) < 0.9) {
-        frag = vec4(REL_SKY_COLOR(color, vec3(0.0), seen), 1.0);
+        frag = vec4(REL_SKY_COLOR(color, seen), 1.0);
         return;
     }
-    vec3 disc = vec3(0.0);  // what shines by its own heat, before the sky: the stars and the sun
+    float sun = 0.0;  // how much of the light of a sun comes from here: the sun, and the stars
     // The stars turn with the sun round the east-west line.
     if (uStars > 0.0 && d.y > -0.02) {
         vec3 dr = vec3(d.x * uAngle.y + d.y * uAngle.x, -d.x * uAngle.x + d.y * uAngle.y, d.z);
         vec3 cell = floor(dr * 160.0);
         float h = hash13(cell);
-        if (h > 0.9955) disc += vec3(clamp(uStars * 2.0 * (0.7 + 0.3 * fract(h * 531.0)), 0.0, 1.0));
+        if (h > 0.9955) { float star = clamp(uStars * 2.0 * (0.7 + 0.3 * fract(h * 531.0)), 0.0, 1.0); color += vec3(star); sun += 2.16e-5 * star * star; }
     }
     float sunLength = length(uSunDir);
     if (sunLength > 0.5) {  // (no sun or moon where there is no day: under water, in the Nether)
@@ -366,7 +366,8 @@ void main() {
             vec2 q = vec2(dot(d, across), dot(d, cross(across, uSunDir))) * (100.0 / toSun) / 30.0;
             if (abs(q.x) < 1.0 && abs(q.y) < 1.0) {
                 vec4 t = textureLod(uCelestial, vec2(q.x * 0.5 + 0.5, (q.y * 0.5 + 0.5) / 9.0), 0.0);  // (inside an if: no derivatives wanted)
-                disc += t.rgb * t.a;
+                color += t.rgb * t.a;
+                sun = max(sun, t.a * smoothstep(0.9, 1.0, max(t.r, max(t.g, t.b))));
             }
         }
         float toMoon = -toSun;
@@ -378,7 +379,7 @@ void main() {
             }
         }
     }
-    frag = vec4(REL_SKY_COLOR(color, disc, seen), 1.0);
+    frag = vec4(REL_SUN_COLOR(color, sun, seen), 1.0);
 }
 )";
 

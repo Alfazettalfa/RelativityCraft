@@ -1,4 +1,5 @@
 """PNG reading and the relativity of a picture, worked out per pixel and apart from the game's code (standard library only)."""
+import functools
 import json
 import math
 import struct
@@ -137,46 +138,72 @@ def hit_box(eye, d, lo, hi):
     return (enter, face) if enter < leave and enter > 0 else None
 
 
-WAVES = (612.0, 549.0, 465.0)
+# ---- colours: a spectrum for every colour, shifted, and what the eye makes of it. The rule is described in src/util/relativity.cpp; here it is written
+# on its own, sum by sum, with the CIE 1931 observer as published by Wyman, Sloan and Shirley (2013) and the sRGB screen.
 
 
 def planck(wavelength, kelvin):
-    return wavelength ** -5 / math.expm1(14387768.775 / (wavelength * kelvin))
+    return (550.0 / wavelength) ** 5 / math.expm1(min(14387768.775 / (wavelength * kelvin), 700.0))
 
 
-def between(x, a, b):  # 0 at a, 1 at b, smooth
-    t = max(0.0, min(1.0, (x - a) / (b - a)))
-    return t * t * (3 - 2 * t)
+def bell(x, height, middle, left, right):
+    return height * math.exp(-0.5 * ((x - middle) * (left if x < middle else right)) ** 2)
 
 
-def reflectance(c, w):
-    """How much of the light of wavelength w (nm) a surface sends back whose red, green and blue are c: see "the colour model" of src/util/relativity.cpp."""
-    red, green, blue = c
-    if WAVES[2] <= w <= WAVES[0]:
-        a, b = (1, 0) if w >= WAVES[1] else (2, 1)
-        return c[a] + (c[b] - c[a]) * (w - WAVES[a]) / (WAVES[b] - WAVES[a])
-    if w < WAVES[2]:  # towards ultraviolet only snowy whites stay bright
-        snow = max(0.0, min(1.0, (min(c) - 0.6) / 0.3))
-        dark = snow * blue + (1 - snow) * min(0.05, blue)
-        return dark + between(w, 320, 400) * (blue - dark)
-    leaf = max(0.0, min(1.0, 2.5 * (green - max(red, blue)) / max(green, 1e-4)))  # the red edge of plants
-    v = red + leaf * between(w, 680, 750) * (max(red, 0.5) - red)
-    return v + between(w, 1300, 3000) * (min(v, 0.08) - v)
+def observer(w):  # linear red, green and blue of the screen for light of one wavelength
+    x = bell(w, 0.362, 442.0, 0.0624, 0.0374) + bell(w, 1.056, 599.8, 0.0264, 0.0323) + bell(w, -0.065, 501.1, 0.0490, 0.0382)
+    y = bell(w, 0.821, 568.8, 0.0213, 0.0247) + bell(w, 0.286, 530.9, 0.0613, 0.0322)
+    z = bell(w, 1.217, 437.0, 0.0845, 0.0278) + bell(w, 0.681, 459.0, 0.0385, 0.0725)
+    return 3.2406 * x - 1.5372 * y - 0.4986 * z, -0.9689 * x + 1.8758 * y + 0.0415 * z, 0.0557 * x - 0.2040 * y + 1.0570 * z
+
+
+def step(x, middle, width):
+    return 1.0 / (1.0 + math.exp(-(x - middle) / width))
+
+
+def surfaces(w):  # how much of the light an ideal red, green and blue surface sends back; together all of the visible, and nothing beyond it
+    visible, blue, red = step(w, 388, 4) * (1 - step(w, 712, 4)), 1 - step(w, 490, 8), step(w, 590, 4)
+    return red * visible, (1 - red - blue) * visible, blue * visible
+
+
+EYE = [observer(w) for w in range(360, 831)]
+
+
+def add_up(spectrum):
+    total = [0.0, 0.0, 0.0]
+    for w, sees in zip(range(360, 831), EYE):
+        light = spectrum(float(w))
+        for k in range(3):
+            total[k] += sees[k] * light
+    return total
+
+
+def solve(m, b):  # three equations (Cramer)
+    det = lambda a: a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0]) + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0])
+    return [det([[b[i] if k == n else m[i][k] for k in range(3)] for i in range(3)]) / det(m) for n in range(3)]
+
+
+AT_REST = [add_up(lambda w, n=n: surfaces(w)[n] * planck(w, 6500)) for n in range(3)]  # [surface][of the screen]
+WHITE = [sum(AT_REST[n][k] for n in range(3)) for k in range(3)]
+
+
+@functools.lru_cache(maxsize=None)
+def light_seen(rgb, d, kelvin=288.0, glow=1.0):  # linear, before it is made to fit the screen
+    linear = [(v / 255) ** 2.2 * WHITE[k] for k, v in enumerate(rgb)]
+    much = solve([[AT_REST[n][k] for n in range(3)] for k in range(3)], linear)  # of each surface it takes to look like that at rest
+
+    def spectrum(w):  # I(w) seen = d^5 I(w d) sent
+        sent = sum(m * s for m, s in zip(much, surfaces(w * d))) * planck(w * d, 6500) + glow * planck(w * d, kelvin) / 2.16e-5
+        return d ** 5 * sent
+
+    return [v / WHITE[k] for k, v in enumerate(add_up(spectrum))]
 
 
 def shift_colour(rgb, d, beaming=1.0):
-    """The seen colour (0..255) of a surface in daylight that is `rgb` at rest: a black body of 6500 K (without what ozone takes) on its reflectance, and the
-    glow of the surface itself at 288 K, both seen with the Doppler factor d. I(w) transforms as I_seen(w) = d^5 I_sent(w d)."""
-    linear = [(v / 255) ** 2.2 for v in rgb]
-    out = []
-    for w in WAVES:
-        body, white = reflectance(linear, w * d), planck(w, 6500)
-        sun = d ** 5 * planck(w * d, 6500) / white * between(w * d, 290, 330)
-        glow = d ** 5 * planck(w * d, 288) / white * 1e5 if w * d * 288 > 14387768.775 / 600 else 0.0
-        out.append(body * sun + (1 - body) * glow)
-    scale = (d ** 5 * planck(WAVES[1] * d, 6500) / planck(WAVES[1], 6500)) ** (beaming - 1)
-    out = [v * scale for v in out]
-    top = max(out)
-    if top > 1:
-        out = [v / top for v in out]
-    return [255 * v ** (1 / 2.2) for v in out]
+    """The colour (0..255) in which a thing at 288 K is seen that is `rgb` at rest, with the Doppler factor d."""
+    out = [v * d ** (5 * (beaming - 1)) for v in light_seen(tuple(rgb), d)]
+    grey, least = max(0.0, 0.2126 * out[0] + 0.7152 * out[1] + 0.0722 * out[2]), min(out)
+    if least < 0:
+        out = [max(0.0, grey + (v - grey) * grey / (grey - least)) for v in out]
+    top = max(1.0, max(out))
+    return [255 * (v / top) ** (1 / 2.2) for v in out]

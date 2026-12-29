@@ -11,6 +11,8 @@
 #include <vector>
 
 namespace falcon {
+
+static constexpr int kEyeUnit = 15;  // (the texture unit of the relativity library's table)
 namespace {
 
 gl::GLuint compile(gl::GLenum type, const char* source, const char* name) {
@@ -163,7 +165,11 @@ ShaderProgram::ShaderProgram(const char* name, const char* vertexSource,
     }
     if (relativity::enabled()) {
         relativity_ = {uniform("uRelMomentum"), uniform("uRelGamma"),          uniform("uRelBeaming"),   uniform("uRelSource"),
-                       uniform("uRelSourceMomentum"), uniform("uRelDistance"), uniform("uRelBlockShare"), 0};
+                       uniform("uRelSourceMomentum"), uniform("uRelDistance"), 0};
+        if (const gl::GLint table = uniform("uRelEye"); table >= 0) {
+            gl::UseProgram(id_);
+            gl::Uniform1i(table, kEyeUnit);
+        }
     }
 }
 
@@ -182,19 +188,41 @@ ShaderProgram& ShaderProgram::operator=(ShaderProgram&& other) noexcept {
     return *this;
 }
 
+namespace {
+
+// The table the colours are looked up in (relativity::eyeTable), on a texture unit that nothing else uses.
+void bindEyeTable() {
+    static gl::GLuint texture = 0;
+    static double madeFor = -1.0;
+    if (texture != 0 && madeFor == relativity::invisible()) return;
+    madeFor = relativity::invisible();
+    if (texture == 0) gl::GenTextures(1, &texture);
+    gl::ActiveTexture(gl::TEXTURE0 + static_cast<gl::GLenum>(kEyeUnit));
+    gl::BindTexture(gl::TEXTURE_2D, texture);
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, static_cast<gl::GLint>(gl::LINEAR));
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, static_cast<gl::GLint>(gl::LINEAR));
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, static_cast<gl::GLint>(gl::CLAMP_TO_EDGE));
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, static_cast<gl::GLint>(gl::CLAMP_TO_EDGE));
+    gl::PixelStorei(gl::UNPACK_ALIGNMENT, 4);
+    gl::TexImage2D(gl::TEXTURE_2D, 0, 0x8815 /* RGB32F */, relativity::kEyeColumns, relativity::kEyeRows, 0, 0x1907 /* RGB */, gl::FLOAT, relativity::eyeTable().data());
+    gl::ActiveTexture(gl::TEXTURE0);
+}
+
+}  // namespace
+
 void ShaderProgram::use() const {
     gl::UseProgram(id_);
     if (relativity_.momentum < 0) return;
     const relativity::FrameState& now = relativity::frame();
     if (relativity_.revision == now.revision) return;
     relativity_.revision = now.revision;
+    bindEyeTable();
     gl::Uniform3f(relativity_.momentum, now.momentum[0], now.momentum[1], now.momentum[2]);
     if (relativity_.gamma >= 0) gl::Uniform1f(relativity_.gamma, now.gamma);
     if (relativity_.beaming >= 0) gl::Uniform1f(relativity_.beaming, static_cast<float>(relativity::beaming()));
     if (relativity_.source >= 0) gl::Uniform3f(relativity_.source, now.sourceBeta[0], now.sourceBeta[1], now.sourceBeta[2]);
     if (relativity_.sourceMomentum >= 0) gl::Uniform4f(relativity_.sourceMomentum, now.sourceMomentum[0], now.sourceMomentum[1], now.sourceMomentum[2], now.sourceGamma);
     if (relativity_.distance >= 0) gl::Uniform1f(relativity_.distance, now.sourceDistance);
-    if (relativity_.blockShare >= 0) gl::Uniform1f(relativity_.blockShare, now.blockShare);
 }
 
 gl::GLint ShaderProgram::uniform(const char* name) const {

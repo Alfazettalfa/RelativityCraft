@@ -48,8 +48,16 @@ void RelativityScreen::addOptions() {
         });
     beaming->tooltip = "What lies ahead gets far brighter, what lies behind far darker. 100% is what really happens; less makes the colours easier to see.";
     addBig(std::move(beaming));
-    auto coast = makeToggle("Fly without Air Drag", services_.options.relativityCoast, kSmallWidth, [this](bool on) { services_.options.relativityCoast = on; });
-    coast->tooltip = "Flying like a rocket in empty space: every push adds up, so holding W takes you past 99.9999% of the speed of light in seconds. Push the other way to stop.";
+    auto invisible = makeSlider(
+        services_.options.relativityInvisible, kBigWidth, [](double v) { return "Infrared and Ultraviolet: " + (v < 0.005 ? std::string("Black") : std::to_string(static_cast<int>(std::lround(v * 100.0))) + "%"); },
+        [this](double v) {
+            services_.options.relativityInvisible = v;
+            relativity::setInvisible(v);
+        });
+    invisible->tooltip = "How bright things are in the light nobody sees, which the Doppler shift moves into view. The game's pictures do not say, so they are black there. Raise it to see more of what lies ahead when you are fast.";
+    addBig(std::move(invisible));
+    auto coast = makeToggle("No Top Speed in Flight", services_.options.relativityCoast, kSmallWidth, [this](bool on) { services_.options.relativityCoast = on; });
+    coast->tooltip = "Holding W makes you ever faster, past 99.9999% of the speed of light, the way you look. Let go and you stop.";
     auto line = makeToggle("Show Speed", services_.options.relativityHud, kSmallWidth, [this](bool on) { services_.options.relativityHud = on; });
     line->tooltip = "A line with your speed, and how much faster the world's time goes than yours.";
     addPair(std::move(coast), std::move(line));

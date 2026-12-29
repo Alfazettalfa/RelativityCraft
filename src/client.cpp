@@ -372,6 +372,7 @@ int Client::run() {
     if (options_.standIn && !std::filesystem::exists(optionsPath)) gameOptions.speedOfLight = 20.0;  // (the first start: later ones have what the player chose)
     relativity::setSpeedOfLight(options_.speedOfLight.value_or(gameOptions.speedOfLight));
     relativity::setBeaming(options_.beaming.value_or(gameOptions.relativisticBeaming));
+    relativity::setInvisible(gameOptions.relativityInvisible);
     if (relativity::enabled()) {
         falcon::log::line("relativity: the speed of light is %.3f blocks a second, beaming %.2f\n", relativity::speedOfLight(), relativity::beaming());
         if (options_.graphicsApi.value_or(gameOptions.graphicsApi) != GraphicsApi::OpenGL) {  // (its shaders are written for OpenGL alone)
@@ -1450,7 +1451,7 @@ int Client::run() {
             std::snprintf(light, sizeof(light), "Light goes %g blocks a second here.", relativity::speedOfLight());
             session->addChatMessage(relativity::enabled() ? std::string(light) : std::string("Relativity is off: /lightspeed 20 turns it on."));
             session->addChatMessage(std::string("Press space twice to fly, then T, and type:"));
-            session->addChatMessage(std::string("/relativity coast on   no drag: hold W and get ever faster"));
+            session->addChatMessage(std::string("/relativity coast on   no top speed: hold W and get ever faster"));
             session->addChatMessage(std::string("/relativity boost 90%   off you go, the way you look"));
             session->addChatMessage(std::string("/relativity stop   and   /lightspeed 5, where walking is fast"));
         }

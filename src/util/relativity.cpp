@@ -12,51 +12,109 @@ double gBeaming = 1.0;
 FrameState gFrame;
 int gSuspended = 0;
 
-// ---- the colour model ----
-// A picture has three numbers a texel, not a spectrum, so one is made for it, out of what is known of real things:
-//  * The light. Daylight is a black body of 6500 K (cut off below 300 nm, where the ozone takes it), torchlight one of 2200 K. A black body seen with the
-//    Doppler factor d is exactly a black body of d times the temperature, brightness included.
-//  * The surface. Its reflectance is the texel's red, green and blue at the wavelengths the three stand for, with straight lines between them. Beyond them:
-//    leaves and grass are bright in the near infrared (the "red edge" at 700 nm), everything darkens towards 3000 nm, and only snow-like whites reflect
-//    ultraviolet. It is read at the wavelength the light had when it left.
-//  * The heat. Everything glows as a black body of its own temperature, 288 K, in the far infrared; from a Doppler factor of 4 on that is visible light, by
-//    day and by night. (kSunlit is how bright a white wall in the sun is next to the face of the sun.)
-//  * The sky. Its light is scattered by the air, by as much as its own red and blue say (at most Rayleigh's fourth power of the wavelength): the
-//    ultraviolet sky is bright, the infrared one black but for the heat of the air (250 K).
-constexpr double kRed = 612.0, kGreen = 549.0, kBlue = 465.0;     // nm
-constexpr double kPlanck = 14387768.775;                            // hc / k, nm K
-constexpr double kDaylight = 6500.0, kTorch = 2200.0, kGround = 288.0, kAir = 250.0, kSunlit = 1.0e-5;
+// ---- colour ----
+// One rule for everything that is seen. A thing that looks (r, g, b) at rest sends out the spectrum
+//     S(w) = r R(w) + g G(w) + b B(w)   (+ the glow of a black body of its temperature),
+// seen with the Doppler factor d it is L(w) = d^5 S(w d) (Liouville: I / frequency^3 is the same for everybody), and the eye makes a colour of that with
+// the CIE 1931 colour matching functions. There are no cases: not for the sky, for leaves, for white things or for torchlight.
+//
+// R, G and B are daylight (a black body of 6500 K) sent back by an ideal red, green or blue surface. The three share the visible light among them, so that
+// all of them together are white, and nothing is assumed of what no eye has seen: outside the visible they are `invisible` times what they are at its
+// edge, which is 0 unless the player wants to guess. They are mixed so that at d = 1 every colour is exactly itself.
+// (tools/relativity/pixels.py has the same rule, written on its own, to compare the pictures with.)
+constexpr double kPlanck = 14387768.775;          // hc / k, nm K
+constexpr double kDaylight = 6500.0;
+constexpr double kSunlit = 2.16e-5;               // how bright a white wall in the sun is next to the face of the sun: (its radius / its distance)^2
+constexpr double kSeenFrom = 388.0, kSeenTo = 712.0;  // the visible, nm
+double gInvisible = 0.0;
 
-double planckRatio(double wavelength, double d, double kelvin) {  // how much brighter at this wavelength the black body is, for being seen with d
-    const double x = kPlanck / kelvin / wavelength;
-    return std::expm1(x) / std::expm1(x / d);
+double planck(double wavelength, double kelvin) {  // the radiance per wavelength, against a scale of its own
+    return std::pow(550.0 / wavelength, 5.0) / std::expm1(std::min(kPlanck / (wavelength * kelvin), 700.0));
 }
-double heat(double wavelength, double d, double kelvin) {  // the glow, against a sunlit white
-    return std::expm1(kPlanck / kDaylight / wavelength) / std::expm1(std::min(kPlanck / kelvin / wavelength / d, 700.0)) / kSunlit;
-}
-double smooth(double a, double b, double x) {
-    const double t = std::clamp((x - a) / (b - a), 0.0, 1.0);
-    return t * t * (3.0 - 2.0 * t);
-}
-double ozone(double wavelength) { return smooth(290.0, 330.0, wavelength); }
+double edge(double x, double middle, double width) { return 1.0 / (1.0 + std::exp(-(x - middle) / width)); }
 
-double reflectance(const std::array<double, 3>& c, double wavelength) {
-    const double most = std::max(c[0], c[2]), least = std::min({c[0], c[1], c[2]});
-    if (wavelength <= kBlue) {
-        const double snow = std::clamp((least - 0.6) / 0.3, 0.0, 1.0);
-        const double ultraviolet = std::min(c[2], 0.05) * (1.0 - snow) + c[2] * snow;
-        return c[2] + (ultraviolet - c[2]) * (1.0 - smooth(320.0, 400.0, wavelength));
+// The CIE 1931 2-degree observer, as the sums of bells of Wyman, Sloan and Shirley (2013).
+std::array<double, 3> observerXyz(double w) {
+    const auto bell = [w](double height, double middle, double left, double right) {
+        const double t = (w - middle) * (w < middle ? left : right);
+        return height * std::exp(-0.5 * t * t);
+    };
+    return {bell(0.362, 442.0, 0.0624, 0.0374) + bell(1.056, 599.8, 0.0264, 0.0323) + bell(-0.065, 501.1, 0.0490, 0.0382),
+            bell(0.821, 568.8, 0.0213, 0.0247) + bell(0.286, 530.9, 0.0613, 0.0322), bell(1.217, 437.0, 0.0845, 0.0278) + bell(0.681, 459.0, 0.0385, 0.0725)};
+}
+std::array<double, 3> screenRgb(const std::array<double, 3>& c) {  // XYZ to the linear light of the screen (sRGB)
+    return {3.2406 * c[0] - 1.5372 * c[1] - 0.4986 * c[2], -0.9689 * c[0] + 1.8758 * c[1] + 0.0415 * c[2], 0.0557 * c[0] - 0.2040 * c[1] + 1.0570 * c[2]};
+}
+std::array<double, 3> shares(double w, double invisible) {  // of daylight at this wavelength, for the red, the green and the blue surface (before the mixing)
+    const double seen = std::clamp(w, kSeenFrom, kSeenTo), visible = edge(w, kSeenFrom, 4.0) * (1.0 - edge(w, kSeenTo, 4.0));
+    const double blue = 1.0 - edge(seen, 490.0, 8.0), red = edge(seen, 590.0, 4.0), all = visible + (1.0 - visible) * invisible;
+    return {red * all, (1.0 - red - blue) * all, blue * all};
+}
+
+using Matrix = std::array<std::array<double, 3>, 3>;  // [of the screen][of the thing]
+struct Eye {
+    std::array<double, 3> white{};  // what daylight itself gives: the eye is used to it, so it counts as (1, 1, 1)
+    Matrix mix{};                   // makes every colour itself at rest
+    double invisible;
+    explicit Eye(double share) : invisible(share) {
+        Matrix m = raw(1.0, invisible);
+        for (std::size_t i = 0; i < 3; ++i) {
+            white[i] = m[i][0] + m[i][1] + m[i][2];
+            for (double& v : m[i]) v /= white[i];
+        }
+        const auto minor = [&m](std::size_t r, std::size_t k) {
+            const std::size_t a = (r + 1) % 3, b = (r + 2) % 3, p = (k + 1) % 3, q = (k + 2) % 3;
+            return m[a][p] * m[b][q] - m[a][q] * m[b][p];
+        };
+        const double determinant = m[0][0] * minor(0, 0) + m[0][1] * minor(0, 1) + m[0][2] * minor(0, 2);
+        for (std::size_t r = 0; r < 3; ++r) {
+            for (std::size_t k = 0; k < 3; ++k) mix[r][k] = minor(k, r) / determinant;
+        }
     }
-    if (wavelength >= kRed) {
-        const double leaf = std::clamp((c[1] - most) / std::max(c[1], 1.0e-4) * 2.5, 0.0, 1.0);
-        const double near = c[0] + (std::max(c[0], 0.5) - c[0]) * leaf * smooth(680.0, 750.0, wavelength);
-        return near + (std::min(near, 0.08) - near) * smooth(1300.0, 3000.0, wavelength);
+    static Matrix raw(double d, double invisible) {
+        Matrix m{};
+        for (double w = 360.0; w <= 830.0; w += 1.0) {
+            const std::array<double, 3> eye = screenRgb(observerXyz(w)), part = shares(w * d, invisible);
+            const double light = planck(w * d, kDaylight) * std::pow(d, 5.0);
+            for (std::size_t i = 0; i < 3; ++i) {
+                for (std::size_t k = 0; k < 3; ++k) m[i][k] += eye[i] * light * part[k];
+            }
+        }
+        return m;
     }
-    if (wavelength < kGreen) return c[2] + (c[1] - c[2]) * (wavelength - kBlue) / (kGreen - kBlue);
-    return c[1] + (c[0] - c[1]) * (wavelength - kGreen) / (kRed - kGreen);
+    [[nodiscard]] Matrix seen(double d) const {  // the colour (1, 0, 0), (0, 1, 0) and (0, 0, 1) turn into
+        const Matrix m = raw(d, invisible);
+        Matrix out{};
+        for (std::size_t i = 0; i < 3; ++i) {
+            for (std::size_t k = 0; k < 3; ++k) {
+                for (std::size_t n = 0; n < 3; ++n) out[i][k] += m[i][n] * mix[n][k] / white[i];
+            }
+        }
+        return out;
+    }
+    [[nodiscard]] std::array<double, 3> glow(double kelvin) const {  // a black body, next to a white wall in the sun
+        std::array<double, 3> sum{};
+        for (double w = 360.0; w <= 830.0; w += 1.0) {
+            const std::array<double, 3> eye = screenRgb(observerXyz(w));
+            for (std::size_t i = 0; i < 3; ++i) sum[i] += eye[i] * planck(w, kelvin) / kSunlit;
+        }
+        for (std::size_t i = 0; i < 3; ++i) sum[i] /= white[i];
+        return sum;
+    }
+};
+const Eye& eye() {
+    static Eye it(gInvisible);
+    if (it.invisible != gInvisible) it = Eye(gInvisible);
+    return it;
 }
 
-void fitToScreen(std::array<double, 3>& c) {  // (too bright to show: the hue is kept)
+void fitToScreen(std::array<double, 3>& c) {
+    // A colour purer than the screen's: as much white is added as it takes. One brighter than it: as bright as it goes, in its own hue.
+    const double grey = std::max(0.0, 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]), least = std::min({c[0], c[1], c[2]});
+    if (least < 0.0) {
+        const double keep = grey / (grey - least);
+        for (double& v : c) v = std::max(0.0, grey + (v - grey) * keep);
+    }
     const double top = std::max({c[0], c[1], c[2]});
     if (top > 1.0) {
         for (double& v : c) v /= top;
@@ -217,56 +275,23 @@ void main() {
 }
 )";
 
+// The rule above, read from a table (eyeTable): the rows are what red, green and blue turn into and the glow of a black body, the columns go by log2.
 constexpr char kFragmentLibrary[] = R"(
 uniform vec3 uRelMomentum;
 uniform float uRelGamma;
 uniform float uRelBeaming;
-uniform float uRelBlockShare;
-const vec3 kRelWave = vec3(612.0, 549.0, 465.0);
-vec3 relPlanck(float kelvin, float d) {  // planckRatio
-    vec3 x = vec3(14387768.775 / kelvin) / kRelWave;
-    return (exp(x) - 1.0) / (exp(min(x / d, vec3(80.0))) - 1.0);
-}
-vec3 relHeat(float kelvin, float d) {
-    vec3 x = vec3(14387768.775 / kelvin / d) / kRelWave;
-    return (exp(vec3(2213.5029) / kRelWave) - 1.0) / (exp(min(x, vec3(80.0))) - 1.0) * 1.0e5;
-}
-vec3 relReflectance(vec3 c, float d) {
-    vec3 from = kRelWave * d;
-    vec3 seen = mix(mix(vec3(c.b), vec3(c.g), clamp((from - 465.0) / 84.0, 0.0, 1.0)), vec3(c.r), clamp((from - 549.0) / 63.0, 0.0, 1.0));
-    if (d < 1.0) {
-        float ultraviolet = mix(min(c.b, 0.05), c.b, clamp((min(c.r, min(c.g, c.b)) - 0.6) / 0.3, 0.0, 1.0));
-        return mix(seen, vec3(ultraviolet), 1.0 - smoothstep(vec3(320.0), vec3(400.0), from));
-    }
-    float leaf = clamp((c.g - max(c.r, c.b)) / max(c.g, 1.0e-4) * 2.5, 0.0, 1.0);
-    vec3 near = mix(seen, max(seen, vec3(max(c.r, 0.5))), leaf * smoothstep(vec3(680.0), vec3(750.0), from));
-    return mix(near, min(near, vec3(0.08)), smoothstep(vec3(1300.0), vec3(3000.0), from));
-}
-vec3 relShown(vec3 c, float d) {
-    c *= pow(relPlanck(6500.0, d).g, uRelBeaming - 1.0);
-    float top = max(c.r, max(c.g, c.b));
-    if (top > 1.0) c /= top;  // (too bright to show: the hue is kept)
-    return pow(c, vec3(1.0 / 2.2));
-}
-vec3 relLinear(vec3 shown) { return pow(max(shown, vec3(0.0)), vec3(2.2)); }
-// albedo, the light and its sky part: as shown (the game multiplies those).
-vec3 relSurface(vec3 albedo, vec3 light, vec3 sky, float d) {
-    if (abs(d - 1.0) < 1.0e-5) return albedo * light;
-    vec3 all = relLinear(light), day = min(relLinear(sky), all);
-    vec3 body = relReflectance(relLinear(albedo), d);
-    vec3 falls = day * relPlanck(6500.0, d) * smoothstep(vec3(290.0), vec3(330.0), kRelWave * d) + (all - day) * relPlanck(2200.0, d);
-    return relShown(body * falls + (1.0 - body) * relHeat(288.0, d), d);
-}
-vec3 relHaze(vec3 shown, vec3 disc, float d) {
-    if (abs(d - 1.0) < 1.0e-5) return shown + disc;
-    vec3 c = relLinear(shown), from = kRelWave * d;
-    vec3 seen = mix(mix(vec3(c.b), vec3(c.g), clamp((from - 465.0) / 84.0, 0.0, 1.0)), vec3(c.r), clamp((from - 549.0) / 63.0, 0.0, 1.0));
-    float power = clamp(log(max(c.r, 1.0e-4) / max(c.b, 1.0e-4)) / log(465.0 / 612.0), 0.0, 4.0);
-    seen *= pow(min(from, vec3(465.0)) / 465.0, vec3(-power)) * pow(max(from, vec3(612.0)) / 612.0, vec3(-power));
-    vec3 day = relPlanck(6500.0, d) * smoothstep(vec3(290.0), vec3(330.0), from);
-    float full = max(disc.r, max(disc.g, disc.b));  // (the face of the sun is far brighter than the white it is shown as)
-    vec3 bright = relLinear(disc) * (1.0 + 1.0e5 * smoothstep(0.9, 1.0, full));
-    return relShown((seen + bright) * day + relHeat(250.0, d) * 0.8, d);
+uniform sampler2D uRelEye;
+vec3 relEye(float octaves, float row) { return textureLod(uRelEye, vec2(((octaves + 2.0) * 100.0 + 0.5) / 1201.0, (row + 0.5) / 4.0), 0.0).rgb; }
+// What looks like `shown` at rest, and glows with `glow` times the light of a black body of `kelvin`, seen with the Doppler factor d.
+vec3 relSeen(vec3 shown, float glow, float kelvin, float d) {
+    vec3 c = pow(max(shown, vec3(0.0)), vec3(2.2));
+    float octaves = log2(d);
+    vec3 light = c.r * relEye(octaves, 0.0) + c.g * relEye(octaves, 1.0) + c.b * relEye(octaves, 2.0) + glow * relEye(octaves + log2(kelvin / 288.0), 3.0);
+    light *= exp2(5.0 * (uRelBeaming - 1.0) * octaves);
+    float grey = max(dot(light, vec3(0.2126, 0.7152, 0.0722)), 0.0), least = min(light.r, min(light.g, light.b));
+    if (least < 0.0) light = max(grey + (light - grey) * (grey / (grey - least)), vec3(0.0));  // purer than the screen can show: white is added
+    light /= max(1.0, max(light.r, max(light.g, light.b)));                                    // brighter than it can: in its own hue
+    return pow(light, vec3(1.0 / 2.2));
 }
 )";
 constexpr char kFragmentVarying[] = R"(
@@ -276,14 +301,13 @@ float relD() {
     float r = length(vRelSeen);
     return r < 1.0e-6 ? 1.0 : vRelSent / relStretch(-uRelMomentum, uRelGamma, vRelSeen / r);
 }
-#define REL_SURFACE(a, l, s) relSurface(a, l, s, relD())
-#define REL_SKY_PART(l) ((l) * pow(1.0 - uRelBlockShare, 1.0 / 2.2))
-#define REL_COLOR(c) relSurface(c, vec3(1.0), REL_SKY_PART(vec3(1.0)), relD())
-#define REL_HAZE(c) relHaze(c, vec3(0.0), relD())
+#define REL_COLOR(c) relSeen(c, 1.0, 288.0, relD())
+#define REL_HAZE(c) relSeen(c, 1.0, 250.0, relD())
 )";
 constexpr char kSkyLibrary[] = R"(
 #define REL_SKY(d) relBoosted(-uRelMomentum, uRelGamma, d)
-#define REL_SKY_COLOR(c, disc, d) relHaze(c, disc, 1.0 / relStretch(-uRelMomentum, uRelGamma, d))
+#define REL_SKY_COLOR(c, d) relSeen(c, 1.0, 250.0, 1.0 / relStretch(-uRelMomentum, uRelGamma, d))
+#define REL_SUN_COLOR(c, sun, d) relSeen(c, sun, 5778.0, 1.0 / relStretch(-uRelMomentum, uRelGamma, d))
 )";
 
 void changed() { ++gFrame.revision; }
@@ -312,6 +336,27 @@ double gammaOf(double beta) {
 double momentumFor(double beta) { return std::min(std::abs(beta), kMaxBeta) * gammaOf(beta); }
 double gammaOfVelocity(const Vec& v, double c) { return c > 0.0 ? gammaOf(length(v) / c) : 1.0; }
 double coordinateFactor(const Vec& w, double c) { return c > 0.0 ? 1.0 / std::sqrt(1.0 + dot(w, w) / (c * c)) : 1.0; }
+double jumpMomentum(double power, double gravity, double drag, double sideways) {
+    if (!enabled() || power <= 0.0 || gravity <= 0.0) return power;
+    const double c = gSpeedOfLight / 20.0;
+    const auto height = [&](double w, bool slow) {  // of the jump: the game's own steps
+        double top = 0.0, across = sideways;
+        for (int i = 0; i < 2000 && w > 0.0; ++i) {
+            top += slow ? w / std::sqrt(1.0 + (w * w + across * across) / (c * c)) : w;
+            w = (w - gravity) * drag;
+            across *= 0.91;
+        }
+        return top;
+    };
+    const double wanted = height(power, false);
+    double low = power, high = power;
+    while (height(high, true) < wanted && high < 1.0e4) high *= 2.0;
+    for (int i = 0; i < 40; ++i) {
+        const double middle = 0.5 * (low + high);
+        (height(middle, true) < wanted ? low : high) = middle;
+    }
+    return high;
+}
 double coordinateFactorPerTick(double wx, double wy, double wz) { return coordinateFactor({wx * 20.0, wy * 20.0, wz * 20.0}, gSpeedOfLight); }
 
 Vec apparentPosition(const Vec& p, const Vec& beta) {
@@ -348,38 +393,40 @@ double dopplerFactor(const Vec& p, const Vec& beta, const Vec& sourceBeta) {
     return stretch(scaled(clampBeta(beta), g), g, n) / stretch(scaled(clampBeta(sourceBeta), gs), gs, n);
 }
 
-std::array<double, 3> surfaceColor(const std::array<double, 3>& albedo, const std::array<double, 3>& skyLight, const std::array<double, 3>& blockLight, double d,
-                                   double beamingStrength) {
-    const double waves[3] = {kRed, kGreen, kBlue};
-    const double exposure = std::pow(planckRatio(kGreen, d, kDaylight), beamingStrength - 1.0);
+std::array<double, 3> seenColor(const std::array<double, 3>& linear, double glow, double kelvin, double d, double beamingStrength) {
+    const Matrix m = eye().seen(d);
+    const std::array<double, 3> hot = eye().glow(kelvin * d);
+    const double shown = std::pow(d, 5.0 * (beamingStrength - 1.0));
     std::array<double, 3> out{};
-    for (std::size_t i = 0; i < 3; ++i) {
-        const double from = waves[i] * d, body = reflectance(albedo, from);
-        const double falls = skyLight[i] * planckRatio(waves[i], d, kDaylight) * ozone(from) + blockLight[i] * planckRatio(waves[i], d, kTorch);
-        out[i] = (body * falls + (1.0 - body) * heat(waves[i], d, kGround)) * exposure;
-    }
+    for (std::size_t i = 0; i < 3; ++i) out[i] = (m[i][0] * linear[0] + m[i][1] * linear[1] + m[i][2] * linear[2] + glow * hot[i]) * shown;
     fitToScreen(out);
     return out;
 }
-std::array<double, 3> shiftedColor(const std::array<double, 3>& linear, double d, double beamingStrength) {
-    return surfaceColor(linear, {1.0, 1.0, 1.0}, {0.0, 0.0, 0.0}, d, beamingStrength);
-}
-std::array<double, 3> skyColor(const std::array<double, 3>& linear, double d, double beamingStrength) {
-    const double waves[3] = {kRed, kGreen, kBlue};
-    const double exposure = std::pow(planckRatio(kGreen, d, kDaylight), beamingStrength - 1.0);
-    const double power = std::clamp(std::log(std::max(linear[0], 1.0e-4) / std::max(linear[2], 1.0e-4)) / std::log(kBlue / kRed), 0.0, 4.0);
-    std::array<double, 3> out{};
-    for (std::size_t i = 0; i < 3; ++i) {
-        const double from = waves[i] * d;
-        double seen = from <= kBlue    ? linear[2] * std::pow(from / kBlue, -power)
-                      : from >= kRed   ? linear[0] * std::pow(from / kRed, -power)
-                      : from < kGreen ? linear[2] + (linear[1] - linear[2]) * (from - kBlue) / (kGreen - kBlue)
-                                      : linear[1] + (linear[0] - linear[1]) * (from - kGreen) / (kRed - kGreen);
-        out[i] = (seen * planckRatio(waves[i], d, kDaylight) * ozone(from) + heat(waves[i], d, kAir) * 0.8) * exposure;
+
+const std::vector<float>& eyeTable() {
+    static std::vector<float> table;
+    static double madeFor = -1.0;
+    if (madeFor == gInvisible) return table;
+    madeFor = gInvisible;
+    table.assign(static_cast<std::size_t>(kEyeColumns) * kEyeRows * 3, 0.0f);
+    for (int x = 0; x < kEyeColumns; ++x) {
+        const double d = std::exp2(x / 100.0 - 2.0);
+        // (past two octaves up there is nothing left of the visible, and without the guess nothing at all)
+        const Matrix m = d < 4.0 || gInvisible > 0.0 ? eye().seen(d) : Matrix{};
+        const std::array<double, 3> hot = eye().glow(288.0 * d);
+        for (std::size_t i = 0; i < 3; ++i) {
+            for (std::size_t row = 0; row < 4; ++row) {
+                table[(row * static_cast<std::size_t>(kEyeColumns) + static_cast<std::size_t>(x)) * 3 + i] = static_cast<float>(row < 3 ? m[i][row] : hot[i]);
+            }
+        }
     }
-    fitToScreen(out);
-    return out;
+    return table;
 }
+void setInvisible(double share) {
+    gInvisible = std::clamp(share, 0.0, 1.0);
+    changed();
+}
+double invisible() { return gInvisible; }
 
 const FrameState& frame() { return gFrame; }
 
@@ -404,19 +451,12 @@ void setSource(const Vec& beta, double distance) {
     changed();
 }
 void clearSource() {
-    if (gFrame.sourceDistance < 0.0f && gFrame.blockShare == 0.0f) return;
+    if (gFrame.sourceDistance < 0.0f) return;
     gFrame.sourceBeta = gFrame.sourceMomentum = {};
     gFrame.sourceGamma = 1.0f;
     gFrame.sourceDistance = -1.0f;
-    gFrame.blockShare = 0.0f;
     changed();
 }
-void setBlockShare(float share) {
-    if (gFrame.blockShare == share) return;
-    gFrame.blockShare = share;
-    changed();
-}
-
 bool suspended() { return gSuspended > 0; }
 Suspend::Suspend() : saved_(gFrame) {
     ++gSuspended;
@@ -445,7 +485,7 @@ std::string expandShader(const char* source, bool vertex, bool tessellated) {
     const bool sky = text.compare(at, std::strlen("//#relativity-sky"), "//#relativity-sky") == 0;
     std::string library;
     if (!enabled()) {
-        library = vertex ? "#define REL_POSITION(p) (p)\n#define REL_MODEL(p) (p)" : "#define REL_SURFACE(a, l, s) ((a) * (l))\n#define REL_COLOR(c) (c)\n#define REL_SKY_PART(l) (l)\n#define REL_HAZE(c) (c)\n#define REL_SKY(d) (d)\n#define REL_SKY_COLOR(c, disc, d) ((c) + (disc))";
+        library = vertex ? "#define REL_POSITION(p) (p)\n#define REL_MODEL(p) (p)" : "#define REL_COLOR(c) (c)\n#define REL_HAZE(c) (c)\n#define REL_SKY(d) (d)\n#define REL_SKY_COLOR(c, d) (c)\n#define REL_SUN_COLOR(c, sun, d) (c)";
     } else if (vertex) {
         library = (tessellated ? std::string("#define REL_POSITION(p) (p)\n") : std::string(kBoostLibrary) + kVertexLibrary) + kModelLibrary;
     } else {

@@ -2,6 +2,7 @@
 
 #include <array>
 #include <string>
+#include <vector>
 
 // Special relativity with a slow speed of light: what the renderer, the player and the mobs share. Everything here is off (and costs a branch) while
 // the speed of light is 0.
@@ -45,6 +46,10 @@ inline constexpr double kMaxBeta = 1.0 - 1.0e-12;
 [[nodiscard]] double coordinateFactor(const Vec& w, double c);
 [[nodiscard]] double coordinateFactorPerTick(double wx, double wy, double wz);  // (w in blocks a tick, with the current setting)
 
+// A jump is as high as ever, however slow light is: the legs give the energy that height takes, not the push that would do without relativity. The
+// momentum (blocks a tick) to leave the ground with instead of `power`, under this gravity and drag, for somebody who moves sideways with this momentum.
+[[nodiscard]] double jumpMomentum(double power, double gravity, double drag, double sideways);
+
 [[nodiscard]] std::string speedText(double beta);  // "99.9999%": with as many digits as tell it from light
 
 // ---- optics ----
@@ -52,12 +57,17 @@ inline constexpr double kMaxBeta = 1.0 - 1.0e-12;
 [[nodiscard]] Vec worldDirection(const Vec& apparent, const Vec& beta);   // a unit direction of the picture -> the unit direction in the world frame
 [[nodiscard]] double dopplerFactor(const Vec& p, const Vec& beta);        // of a source at rest in the world
 [[nodiscard]] double dopplerFactor(const Vec& p, const Vec& beta, const Vec& sourceBeta);  // ... and of one that moves
-// The colour (linear light, 0..) of a surface seen with the Doppler factor d: its own colour (`albedo`), and the light that falls on it from the sky and
-// from torches and the like. See the .cpp for the model. The second is for a surface of which only the lit colour is known.
-[[nodiscard]] std::array<double, 3> surfaceColor(const std::array<double, 3>& albedo, const std::array<double, 3>& skyLight, const std::array<double, 3>& blockLight, double d,
-                                                 double beamingStrength);
-[[nodiscard]] std::array<double, 3> shiftedColor(const std::array<double, 3>& linear, double d, double beamingStrength);
-[[nodiscard]] std::array<double, 3> skyColor(const std::array<double, 3>& linear, double d, double beamingStrength);  // ... of the open sky (and of haze)
+// The colour (linear light, 0..1) that a thing of the colour `linear` is seen in with the Doppler factor d, when it glows besides with `glow` times the light
+// of a black body of `kelvin`. The one rule for all colours: see the .cpp.
+[[nodiscard]] std::array<double, 3> seenColor(const std::array<double, 3>& linear, double glow, double kelvin, double d, double beamingStrength);
+// The same as a table for the shaders: kEyeRows rows (what red, green and blue turn into; a black body) of kEyeColumns, rgb, for d (or kelvin / 288) from
+// 1/4 to 1024 in hundredths of an octave.
+inline constexpr int kEyeColumns = 1201, kEyeRows = 4;
+[[nodiscard]] const std::vector<float>& eyeTable();
+// How much of the infrared and the ultraviolet things send back, next to what they do at the edge of the visible: 0, they are black there (nobody knows it
+// from the game's pictures), to 1.
+void setInvisible(double share);
+[[nodiscard]] double invisible();
 
 // ---- the frame being drawn ----
 // The observer's velocity over c, set once a frame before anything is drawn; ShaderProgram::use() hands it to the shaders.
@@ -69,7 +79,6 @@ struct FrameState {
     std::array<float, 3> sourceMomentum{};
     float sourceGamma = 1.0f;
     float sourceDistance = -1.0f;       // the distance of the point its delay was worked out for; below 0: a thing at rest
-    float blockShare = 0.0f;            // how much of the light on it is torchlight, 0..1 (for what is drawn with one light for all of it)
     unsigned revision = 1;              // changes with every change, so that a program knows when its uniforms are old
 };
 [[nodiscard]] const FrameState& frame();
@@ -79,7 +88,6 @@ void setSource(const Vec& beta, double distance);
 // How many straight pieces an edge of a block is drawn in (it is seen bent): for what is laid on the terrain, which the card cuts up the same way.
 [[nodiscard]] int cutsOfEdge(const Vec& a, const Vec& b);
 void clearSource();
-void setBlockShare(float share);
 
 // Draws without relativity while it lives: the hand, the icons.
 class Suspend {
@@ -99,12 +107,10 @@ private:
 // A shader that takes part has the line "//#relativity" after its #version line and uses
 //     REL_POSITION(p)      (vertex)   where the point p is seen
 //     REL_MODEL(p)         (vertex)   p in the world, for a shader that also draws things in their own space
-//     REL_SURFACE(albedo, light, sky)  (fragment) albedo * light, shifted; `sky` is the part of the light that comes from the sky
-//     REL_SKY_PART(light)  (fragment) that part, for what is drawn with one light for all of it (setBlockShare)
-//     REL_COLOR(rgb)       (fragment) ... where only the product is known
-//     REL_HAZE(rgb)        (fragment) the fog's colour, shifted as the sky's
-//     REL_SKY(d)           (fragment, sky) the world direction seen in the direction d; REL_SKY_COLOR(sky, disc, d) shifts its colour (the sky's
-//                                   own, and the sun's, the moon's and the stars' on it)
+//     REL_COLOR(rgb)       (fragment) the colour of a thing as it is seen
+//     REL_HAZE(rgb)        (fragment) the same for the fog, which is as cold as the air
+//     REL_SKY(d)           (fragment, sky) the world direction seen in the direction d; REL_SKY_COLOR(rgb, d) the colour of the sky seen there, and
+//                          REL_SUN_COLOR(rgb, sun, d) with `sun` times the light of the sun
 // The marker is replaced with the library, or with macros that change nothing while relativity is off.
 [[nodiscard]] std::string expandShader(const char* source, bool vertex, bool tessellated = false);
 // The two stages that cut the terrain's triangles up (see ShaderProgram): they stand between the world's vertex and fragment shaders.

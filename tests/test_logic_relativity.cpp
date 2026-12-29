@@ -59,22 +59,45 @@ void testExtremes() {
     LCHECK(rel::speedText(0.5) == "50.0%" && rel::speedText(0.999999) == "99.9999%");
 }
 
+// The one rule for colours: at rest everything is itself; what recedes goes through the colours of the rainbow towards red and then black, what comes on
+// towards violet and then black.
 void testColours() {
-    const std::array<double, 3> orange = {0.6, 0.3, 0.05};
-    for (const double beaming : {0.0, 0.5, 1.0}) {
-        const auto same = rel::shiftedColor(orange, 1.0, beaming);
-        for (std::size_t i = 0; i < 3; ++i) LCHECK(near(same[i], orange[i]));
+    const auto seen = [](const std::array<double, 3>& c, double d, double beaming = 1.0) { return rel::seenColor(c, 1.0, 288.0, d, beaming); };
+    for (const std::array<double, 3>& colour : {std::array<double, 3>{0.6, 0.3, 0.05}, {1, 1, 1}, {0, 0, 1}, {0, 1, 0}, {1, 0, 0}, {0.02, 0.05, 0.6}, {0, 0, 0}}) {
+        for (const double beaming : {0.0, 0.5, 1.0}) {
+            const auto same = seen(colour, 1.0, beaming);
+            for (std::size_t i = 0; i < 3; ++i) LCHECK(near(same[i], colour[i], 1.0e-6));
+        }
     }
-    const auto away = rel::shiftedColor({0.5, 0.5, 0.5}, 0.8, 1.0), towards = rel::shiftedColor({0.05, 0.05, 0.05}, 1.25, 1.0);
-    LCHECK(away[0] > away[1] && away[1] > away[2] && away[1] < 0.5);           // grey that recedes: redder and darker
-    LCHECK(towards[2] > towards[1] && towards[1] > towards[0] && towards[1] > 0.05);  // ... and that comes on: bluer and brighter
-    // In the dark a wall at 288 K is black until its heat is shifted into view: dull red first, white far ahead.
-    const std::array<double, 3> none{}, grey = {0.4, 0.4, 0.4};
-    const auto cold = rel::surfaceColor(grey, none, none, 2.0, 1.0), red = rel::surfaceColor(grey, none, none, 4.6, 1.0), white = rel::surfaceColor(grey, none, none, 40.0, 1.0);
-    LCHECK(cold[0] < 1.0e-4 && red[0] > 0.02 && red[0] > 3.0 * red[1] && red[1] > red[2] && white[0] > 0.3 && white[2] > 0.9);
-    // Torchlight has little blue to shift into, so what recedes from it goes dark sooner than in daylight; a leaf is bright in the near infrared.
-    LCHECK(rel::surfaceColor(grey, none, {1, 1, 1}, 0.7, 1.0)[1] < rel::surfaceColor(grey, {1, 1, 1}, none, 0.7, 1.0)[1]);
-    LCHECK(rel::shiftedColor({0.05, 0.2, 0.04}, 1.4, 0.0)[0] > 0.4 && rel::shiftedColor({0.05, 0.05, 0.2}, 1.4, 0.0)[0] < 0.1);
+    const std::array<double, 3> blue = {0.0, 0.0, 0.6}, red = {0.6, 0.0, 0.0}, white = {0.8, 0.8, 0.8};
+    const auto green = seen(blue, 0.85, 0.0), yellow = seen(blue, 0.75, 0.0), ruby = seen(blue, 0.64, 0.0);  // (without the change of brightness: the hue)
+    LCHECK(green[1] > 2.0 * green[0] && green[1] > 1.5 * green[2]);
+    LCHECK(yellow[0] > 0.5 * yellow[1] && yellow[1] > 0.4 * yellow[0] && yellow[2] < 0.1 * yellow[1]);
+    LCHECK(ruby[0] > 5.0 * ruby[1] && ruby[0] > 5.0 * ruby[2]);
+    const auto lime = seen(red, 1.2, 0.0), sky = seen(red, 1.4, 0.0);
+    LCHECK(lime[1] > 1.5 * lime[0] && lime[1] > 3.0 * lime[2] && sky[2] > 2.0 * sky[1] && sky[2] > 2.0 * sky[0]);
+    for (const double d : {0.4, 0.5, 2.0, 2.4}) {  // nothing is left of the visible (and at 288 K nothing glows yet)
+        const auto gone = seen(white, d);
+        LCHECK(gone[0] < 0.004 && gone[1] < 0.004 && gone[2] < 0.004);
+    }
+    const auto away = seen(white, 0.8), towards = seen({0.05, 0.05, 0.05}, 1.15);
+    LCHECK(away[0] > away[2] && away[1] < 0.8 && towards[2] > towards[0] && towards[1] > 0.05);  // dimmer and redder; brighter and bluer
+    // Its own heat is shifted into view: dull red first, white and then blue far ahead. The sun is a black body and nothing else.
+    const auto warm = seen({0, 0, 0}, 6.0), hot = seen({0, 0, 0}, 60.0);
+    LCHECK(warm[0] > 0.02 && warm[0] > 1.5 * warm[1] && warm[1] > warm[2] && hot[2] > 0.99 && hot[0] < hot[1]);
+    const auto sun = rel::seenColor({0, 0, 0}, 1.0, 5778.0, 1.0, 1.0);
+    LCHECK(sun[0] > 0.99 && sun[2] > 0.7);
+    // The guess about the light nobody sees changes nothing at rest, and lights up what is ahead.
+    rel::setInvisible(1.0);
+    LCHECK(near(seen(blue, 1.0)[2], 0.6, 1.0e-3) && seen(red, 2.2)[2] > 0.3);
+    rel::setInvisible(0.0);
+    // The table the shaders read is the same rule.
+    const std::vector<float>& table = rel::eyeTable();
+    LCHECK(table.size() == static_cast<std::size_t>(rel::kEyeColumns) * rel::kEyeRows * 3);
+    const auto at = [&](std::size_t row, std::size_t column, std::size_t i) { return static_cast<double>(table[(row * rel::kEyeColumns + column) * 3 + i]); };
+    for (std::size_t k = 0; k < 3; ++k) {
+        for (std::size_t i = 0; i < 3; ++i) LCHECK(near(at(k, 200, i), i == k ? 1.0 : 0.0, 1.0e-6));  // (column 200: d = 1)
+    }
 }
 
 // Every point that is drawn inside the picture has to be in a box the view test lets through.
@@ -267,32 +290,143 @@ void testTrails() {
     rel::setSpeedOfLight(0.0);
 }
 
-// Flying without the air's drag: every tick adds the same momentum, so the speed goes to the speed of light and never past it.
-void testCoasting() {
-    const Level level = stoneWorld();
-    rel::setSpeedOfLight(5.0);
+// How far somebody has come by their own clock, tick by tick of the world.
+struct Flight {
+    Level level = stoneWorld();
     Player player;
-    player.setPosition(0.5, 100.0, 0.5);
-    player.canFly = player.flying = player.coasting = true;
-    PlayerInput keys;
-    keys.forward = keys.sprint = true;
-    double before = 0.0;
-    for (int i = 0; i < 400; ++i) {
-        player.tick(keys, level);
-        const double w = player.vz * 20.0, v = player.coordinateVelocity[2] * 20.0;
-        LCHECK(v < 5.0 && w >= before);
-        before = w;
+    double own = 0.0;  // seconds
+    explicit Flight(double c) {
+        rel::setSpeedOfLight(c);
+        player.setPosition(0.5, 100.0, 0.5);
+        player.canFly = player.flying = true;
     }
-    LCHECK(before / 5.0 > 100.0 && player.coordinateVelocity[2] * 20.0 / 5.0 > 0.9999);
-    keys = {};
-    player.tick(keys, level);
-    LCHECK(near(player.vz * 20.0, before, 1.0e-6));  // (nothing slows it)
-    Player low;  // ... not the ground either, when it takes off from there
-    low.setPosition(0.5, 0.0, 0.5);
-    low.canFly = low.flying = low.coasting = low.onGround = true;
-    low.vz = 200.0;
-    low.tick(keys, level);
-    LCHECK(near(low.vz, 200.0, 1.0e-6));
+    ~Flight() { rel::setSpeedOfLight(0.0); }
+    [[nodiscard]] double momentum() const { return std::sqrt(player.vx * player.vx + player.vy * player.vy + player.vz * player.vz) * 20.0; }
+    [[nodiscard]] double beta() const {
+        const auto& v = player.coordinateVelocity;
+        return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) * 20.0 / rel::speedOfLight();
+    }
+    void fly(const PlayerInput& keys, double seconds) {
+        for (const double until = own + seconds; own < until;) {
+            player.tick(keys, level);
+            own += 0.05 / std::sqrt(1.0 + std::pow(momentum() / rel::speedOfLight(), 2.0));
+            player.x = player.z = 0.5;  // (the little world is not to end, and land that is not loaded is a wall)
+            player.y = 100.0;
+        }
+    }
+};
+
+// Flying with no top speed: it feels the same however slow light is. Three quarters of its speed in a second, always faster and never past it, the way the
+// player looks, and at rest soon after the keys are let go.
+void testRocket() {
+    PlayerInput ahead, none, back;
+    ahead.forward = true;
+    back.backward = true;
+    for (const double c : {1.0, 2.0, 5.0, 20.0}) {
+        Flight f(c);
+        f.player.coasting = true;
+        f.fly(ahead, 1.0);
+        LCHECK(f.beta() > 0.7 && f.beta() < 0.82);
+        f.fly(ahead, 3.0);
+        LCHECK(f.beta() > 0.998 && f.beta() < 1.0);
+        f.player.yaw = 90.0f;  // (towards -x)
+        f.fly(ahead, 1.2);
+        const auto v = f.player.coordinateVelocity;
+        LCHECK(-v[0] > 0.98 * std::hypot(v[0], v[2]));  // it goes where they look
+        f.fly(none, 1.2);
+        LCHECK(f.momentum() < 1.0e-3 * c);
+        f.player.pitch = -90.0f;  // up
+        f.fly(ahead, 0.5);
+        LCHECK(f.player.coordinateVelocity[1] * 20.0 > 0.4 * c);
+        f.fly(back, 0.5);
+        LCHECK(f.player.coordinateVelocity[1] * 20.0 < 0.05 * c);  // S brakes
+        // A boost is kept without a key, and given up when it is braked.
+        f.player.coasting = false;
+        f.player.cruising = true;
+        f.player.vx = f.player.vz = 0.0;
+        f.player.vy = rel::momentumFor(0.9) * c / 20.0;
+        f.fly(none, 1.0);
+        LCHECK(near(f.beta(), 0.9, 1.0e-6) && f.player.cruising);
+        f.player.pitch = -90.0f;
+        f.fly(back, 0.1);
+        LCHECK(!f.player.cruising);
+        f.fly(none, 3.0);
+        LCHECK(f.momentum() < 0.1);
+    }
+}
+
+// The game's usual flight: the same top momentum and the same way there by the flier's own clock, however slow light is.
+void testUsualFlight() {
+    PlayerInput ahead, none;
+    ahead.forward = true;
+    double top = 0.0, half = 0.0;
+    for (const double c : {1.0e6, 20.0, 5.0, 1.0}) {
+        Flight f(c);
+        f.fly(ahead, 0.5);
+        const double at = f.momentum();
+        f.fly(ahead, 5.0);
+        if (c > 1.0e5) {
+            top = f.momentum();
+            half = at;
+        }
+        LCHECK(top > 9.0 && top < 12.0 && near(f.momentum() / top, 1.0, 0.06) && near(at / half, 1.0, 0.12));
+        f.fly(none, 3.0);
+        LCHECK(f.momentum() < 0.1);
+    }
+}
+
+// However slow light is a jump clears a block, from a standing start against it and at a run, and is no higher than ever; and two taps on space start to fly.
+void testJumps() {
+    for (const double c : {0.0, 1.0, 2.0, 5.0, 20.0}) {
+        for (const bool running : {false, true}) {
+            Level level = stoneWorld();
+            for (int x = -2; x <= 2; ++x) {
+                for (int z = 6; z <= 20; ++z) level.setBlock(x, 0, z, blockRegistry().find("stone").value_or(Block::Air));
+            }
+            rel::setSpeedOfLight(c);
+            Player player;
+            player.setPosition(0.5, 0.0, running ? 0.5 : 5.69);
+            PlayerInput keys;
+            keys.forward = true;
+            double top = 0.0;
+            for (int i = 0; i < 1500 && !(player.z > 6.5 && player.onGround); ++i) {
+                keys.sprint = running;
+                keys.jump = player.z > 4.6;
+                player.tick(keys, level);
+                top = std::max(top, player.y);
+            }
+            LCHECK(player.z > 6.5 && player.y > 0.99);
+            Player up;
+            up.setPosition(-8.5, 0.0, -8.5);
+            PlayerInput jump;
+            for (int i = 0; i < 5; ++i) up.tick(jump, level);
+            jump.jump = true;
+            up.tick(jump, level);
+            jump.jump = false;
+            double height = 0.0;
+            for (int i = 0; i < 400; ++i) {
+                up.tick(jump, level);
+                height = std::max(height, up.y);
+            }
+            LCHECK(near(height, 1.252, 0.02));
+        }
+        Player flier;  // a second tap a fifth of a second (of the player's) after the first, on the jump
+        const Level level = stoneWorld();
+        flier.setPosition(0.5, 0.0, 0.5);
+        flier.canFly = true;
+        PlayerInput tap;
+        for (int i = 0; i < 5; ++i) flier.tick(tap, level);
+        tap.jump = true;
+        flier.tick(tap, level);
+        tap.jump = false;
+        for (double own = 0.0; own < 0.2;) {
+            flier.tick(tap, level);
+            own += 0.05 * rel::coordinateFactorPerTick(flier.vx, flier.vy, flier.vz);
+        }
+        tap.jump = true;
+        flier.tick(tap, level);
+        LCHECK(flier.flying);
+    }
     rel::setSpeedOfLight(0.0);
 }
 
@@ -308,5 +442,7 @@ void testRelativity() {
     testMobClock();
     testSenses();
     testTrails();
-    testCoasting();
+    testRocket();
+    testUsualFlight();
+    testJumps();
 }
