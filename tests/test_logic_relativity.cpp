@@ -376,6 +376,30 @@ void testUsualFlight() {
 }
 
 // However slow light is a jump clears a block, from a standing start against it and at a run, and is no higher than ever; and two taps on space start to fly.
+// The eyes swing with a turning head while the body moves: the two velocities add up as velocities do.
+void testEyes() {
+    const auto u = [](double beta) { return rel::momentumFor(beta); };
+    const auto is = [](const rel::Vec& a, const rel::Vec& b, double e = 1.0e-12) { return near(a[0], b[0], e) && near(a[1], b[1], e) && near(a[2], b[2], e); };
+    LCHECK(is(rel::carriedVelocity({0, 0, 0}, {u(0.3), 0, 0}), {0.3, 0, 0}));
+    LCHECK(is(rel::carriedVelocity({0.6, 0, 0.2}, {0, 0, 0}), {0.6, 0, 0.2}));
+    LCHECK(is(rel::carriedVelocity({0, 0, 0.5}, {0, 0, u(0.5)}), {0, 0, 0.8}));                 // along: (a + b) / (1 + a b)
+    LCHECK(is(rel::carriedVelocity({0, 0, 0.5}, {0, 0, -u(0.5)}), {0, 0, 0}));
+    LCHECK(is(rel::carriedVelocity({0, 0, 0.8}, {u(0.5), 0, 0}), {0.5 * 0.6, 0, 0.8}));         // across: slowed by the body's gamma
+    for (const double beta : {0.0, 0.3, 0.9, 0.999999}) {
+        for (const double own : {0.01, 0.5, 3.0, 100.0}) {
+            const rel::Vec body{0, 0.6 * beta, 0.8 * beta}, swing{own * 0.48, own * 0.6, -own * 0.64};
+            const rel::Vec eyes = rel::carriedVelocity(body, swing);
+            LCHECK(rel::length(eyes) < 1.0);
+            // The colour is the product of the two shifts: from the world to the body, and from the body to the eyes, for light from anywhere.
+            const double e = std::sqrt(1.0 + own * own);
+            for (const rel::Vec& p : {rel::Vec{3, 1, 7}, rel::Vec{-2, 5, 1}, rel::Vec{0.5, -1, -9}}) {
+                const double both = rel::dopplerFactor(rel::apparentPosition(p, body), {swing[0] / e, swing[1] / e, swing[2] / e}) * rel::dopplerFactor(p, body);
+                LCHECK(near(rel::dopplerFactor(p, eyes) / both, 1.0, 1.0e-6));
+            }
+        }
+    }
+}
+
 void testJumps() {
     for (const double c : {0.0, 1.0, 2.0, 5.0, 20.0}) {
         for (const bool running : {false, true}) {
@@ -444,5 +468,6 @@ void testRelativity() {
     testTrails();
     testRocket();
     testUsualFlight();
+    testEyes();
     testJumps();
 }

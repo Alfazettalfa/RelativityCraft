@@ -68,7 +68,7 @@ class View:
         yaw, pitch = math.radians(frame["yaw"]), math.radians(frame["pitch"])
         self.width, self.height = frame["size"]
         self.eye = frame["eye"]
-        self.beta = [v / frame["c"] for v in frame["v"]] if frame["c"] > 0 else [0.0, 0.0, 0.0]
+        self.beta = frame.get("beta") or ([v / frame["c"] for v in frame["v"]] if frame["c"] > 0 else [0.0, 0.0, 0.0])
         self.speed = norm(self.beta)
         self.gamma = 1 / math.sqrt((1 - self.speed) * (1 + self.speed))
         self.forward = (-math.sin(yaw) * math.cos(pitch), -math.sin(pitch), math.cos(yaw) * math.cos(pitch))

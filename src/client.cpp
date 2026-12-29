@@ -1328,7 +1328,9 @@ int Client::run() {
                 if (options_.worldType == "amplified") settings.type = NewWorldType::Amplified;
                 std::string error;
                 const std::int64_t madeAtMillis = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-                if (!createWorldFolder(gameDir / "saves", folder, settings, 0, madeAtMillis, error)) {
+                std::mt19937_64 dice(std::random_device{}());  // (a scripted run that names no seed gets the same world every time; a player a new one)
+                const std::int64_t worldSeed = settings.seedText.empty() && !options_.standIn ? 0 : parseWorldSeed(settings.seedText, dice);
+                if (!createWorldFolder(gameDir / "saves", folder, settings, worldSeed, madeAtMillis, error)) {
                     falcon::log::line("could not create the world '%s': %s\n", folder.c_str(), error.c_str());
                 } else {
                     falcon::log::line("made the world '%s' for this run\n", folder.c_str());

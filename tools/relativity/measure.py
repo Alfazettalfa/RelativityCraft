@@ -174,6 +174,45 @@ def pictures(lab):
               f"{r['wrong']:>5} of {r['total']} {f'{min(ds):.2f}..{max(ds):.2f}':>17} {text:>42}")
 
 
+def one_turn(task):
+    """The head turns while the player stands or flies: the eyes swing on a circle, and what they see is shifted by that motion too."""
+    lab, beta, rate = task
+    c, arm = 1.0, 0.5
+    path = lambda t: (CENTRE[0], CENTRE[1] - 1.62, CENTRE[2] + beta * c * t, rate * t, 14)
+    name = f"turn_{beta:g}_{rate}"
+    fly = lambda paint: lab.run(f"{name}_{paint}", ["--speed-of-light", c, "--beaming", 0, *[o for (x, y, z), _ in MARKERS for o in ("--edit", f"{x},{y},{z},{paint}_concrete")]], path, seconds=1, settings=f"relativity_eyes:{arm}\n")
+    with concurrent.futures.ThreadPoolExecutor(2) as two:
+        (white, frames), (black, _) = two.map(fly, ("white", "black"))
+    frame = frames[-1]
+    # what the velocity of the eyes should be, by the addition of velocities, worked out here without the game's code
+    yaw, pitch = math.radians(frame["yaw"]), math.radians(frame["pitch"])
+    own = arm * math.radians(rate) / c * math.cos(pitch)
+    own = own / math.sqrt(1 + own * own)
+    swing = (-math.cos(yaw) * own, 0.0, -math.sin(yaw) * own)
+    k, g = 1 + beta * swing[2], math.sqrt(1 - beta * beta)
+    want = (swing[0] * g / k, 0.0, (swing[2] + beta) / k)
+    off = math.dist(want, frame["beta"])
+    a, b, view, wrong, shown = Picture(white[-1]), Picture(black[-1]), View(dict(frame, beta=want)), 0, 0
+    for y in range(a.height):
+        for x in range(a.width):
+            what, d = what_is_there(view, x, y, MARKERS)
+            if what[0] == "marker" and max(shift_colour((255, 255, 255), view.doppler(d), 0)) < 12:
+                continue
+            p, q = a.at(x, y), b.at(x, y)
+            shown += what[0] == "marker"
+            wrong += (max(abs(p[i] - q[i]) for i in range(3)) > 3) != (what[0] == "marker")
+    return beta, rate, math.dist(want, (0, 0, 0)), off, shown, wrong, a.width * a.height
+
+
+def turning(lab):
+    tasks = [(lab, beta, rate) for beta in (0.0, 0.5) for rate in (0, 100, -300)]
+    with concurrent.futures.ProcessPoolExecutor(6, initializer=share, initargs=(multiprocessing.BoundedSemaphore(6),)) as pool:
+        print("\nTurning the head (light at 1 block/s, eyes 0.5 blocks before the neck)")
+        print(f"{'body':>6} {'turning':>10} {'eyes should go':>15} {'off by':>10} {'block pixels':>13} {'pixels wrong':>16}")
+        for beta, rate, speed, off, shown, wrong, total in pool.map(one_turn, tasks):
+            print(f"{beta:>5g}c {rate:>6} \N{DEGREE SIGN}/s {speed:>14.4f}c {off:>10.1e} {shown:>13} {wrong:>7} of {total}")
+
+
 def one_clock(task):
     lab, beta = task
     at = lambda t: (0.5, -40, 0.5 + beta * C * t, 0, 10)
@@ -367,5 +406,5 @@ if __name__ == "__main__":
     if len(sys.argv) < 4:
         sys.exit(__doc__)
     laboratory = Lab(*sys.argv[1:4])
-    for test in sys.argv[4:] or ["pictures", "clocks", "walk", "mobs", "shades", "aim", "edits"]:
-        dict(pictures=pictures, clocks=clocks, walk=walk, mobs=mobs, shades=shades, aim=aim, edits=edits)[test](laboratory)
+    for test in sys.argv[4:] or ["pictures", "clocks", "walk", "mobs", "shades", "aim", "edits", "turning"]:
+        dict(pictures=pictures, clocks=clocks, walk=walk, mobs=mobs, shades=shades, aim=aim, edits=edits, turning=turning)[test](laboratory)

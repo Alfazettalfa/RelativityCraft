@@ -50,6 +50,10 @@ inline constexpr double kMaxBeta = 1.0 - 1.0e-12;
 // momentum (blocks a tick) to leave the ground with instead of `power`, under this gravity and drag, for somebody who moves sideways with this momentum.
 [[nodiscard]] double jumpMomentum(double power, double gravity, double drag, double sideways);
 
+// The velocity (over c, in the world) of something that moves with the momentum `own` (over m c) as seen from what itself moves at `beta`: the eyes, which
+// swing with the head of a player who runs.
+[[nodiscard]] Vec carriedVelocity(const Vec& beta, const Vec& own);
+
 [[nodiscard]] std::string speedText(double beta);  // "99.9999%": with as many digits as tell it from light
 
 // ---- optics ----

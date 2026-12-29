@@ -336,6 +336,13 @@ double gammaOf(double beta) {
 double momentumFor(double beta) { return std::min(std::abs(beta), kMaxBeta) * gammaOf(beta); }
 double gammaOfVelocity(const Vec& v, double c) { return c > 0.0 ? gammaOf(length(v) / c) : 1.0; }
 double coordinateFactor(const Vec& w, double c) { return c > 0.0 ? 1.0 / std::sqrt(1.0 + dot(w, w) / (c * c)) : 1.0; }
+Vec carriedVelocity(const Vec& beta, const Vec& own) {  // (the boost of the four-vector (gamma', own) by the velocity beta)
+    const Vec b = clampBeta(beta);
+    const double g = gammaOf(length(b)), e = std::sqrt(1.0 + dot(own, own));
+    const Vec u = scaled(b, g);
+    const double along = dot(u, own), k = along / (g + 1.0) + e, whole = g * e + along;
+    return {(own[0] + u[0] * k) / whole, (own[1] + u[1] * k) / whole, (own[2] + u[2] * k) / whole};
+}
 double jumpMomentum(double power, double gravity, double drag, double sideways) {
     if (!enabled() || power <= 0.0 || gravity <= 0.0) return power;
     const double c = gSpeedOfLight / 20.0;

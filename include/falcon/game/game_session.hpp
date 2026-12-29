@@ -1893,7 +1893,11 @@ private:
     bool exact_ = false;
     bool advancePlayerClock();
     void noteVelocity();
-    void beginRelativisticFrame();
+    void beginRelativisticFrame(const Camera& cam);
+    [[nodiscard]] std::array<double, 3> eyesFromNeck() const;  // where the eyes are, from the axis the head turns on
+    float headYaw_ = 0.0f, headPitch_ = 0.0f;                  // ... which way it was turned a frame ago
+    std::array<double, 2> headTurn_{};                         // ... and how fast it turns: yaw and pitch, radians a second of the player's
+    double headAt_ = -1.0;
     void recordTrails();
     bool mobAsSeen(const Mob& now, const std::array<double, 3>& eye, Mob& seen);
     void logRelativisticFrame(const Camera& cam, int width, int height);

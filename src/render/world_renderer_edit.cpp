@@ -58,10 +58,11 @@ void WorldRenderer::meshLater(const SectionKey& key) {
 }
 
 void WorldRenderer::retryEditRemesh(const SectionKey& key, std::uint32_t gen) {
-    const auto it = editRemesh_.find(key);
-    if (it == editRemesh_.end()) return;
     const auto g = meshGen_.find(key);
     if (g == meshGen_.end() || g->second != gen) return;  // a newer request of this section is on its way
+    // (Also for a section that was asked for when the chunk came in, and not for an edit: a block that was changed anywhere in the chunk while a worker
+    // had it made its mesh out of date, and with nobody asking again the ground there was never drawn.)
+    const auto it = editRemesh_.try_emplace(key, 0).first;
     if (++it->second > 3) {
         meshNow(key);  // (the chunk keeps changing under the workers: make it here)
         return;

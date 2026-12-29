@@ -123,6 +123,7 @@ struct GameOptions {
     double speedOfLight = 0.0;            // relativity: blocks a second, 0 = off ("speed_of_light"; read when the game starts)
     double relativisticBeaming = 1.0;     // how much of the Doppler effect's brightness is shown, 0..1 ("relativistic_beaming")
     double relativityInvisible = 0.0;     // how bright things are in infrared and ultraviolet, 0..1 ("relativity_invisible")
+    double relativityEyes = 0.1;          // how far the eyes lie in front of the axis the head turns on, in blocks: they swing when it turns ("relativity_eyes")
     bool relativityCoast = false;         // flying with no top speed ("relativity_coast")
     bool relativityHud = true;            // the line with the player's speed while relativity is on ("relativity_hud")
     GraphicsApi graphicsApi = GraphicsApi::OpenGL;  // "Graphics API"; kept as "graphicsBackend:opengl" (the old "graphicsApi" number is still read)

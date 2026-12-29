@@ -106,10 +106,45 @@ void GameSession::noteVelocity() {
     for (double& v : velocity_) v *= kTicksPerSecond;
 }
 
-void GameSession::beginRelativisticFrame() {
+// The eyes do not lie on the axis the head turns on but in front of it, so they move when it turns. (Seen from behind or in front there is no head to turn.)
+// The body is as short along its motion as anything that moves.
+std::array<double, 3> GameSession::eyesFromNeck() const {
+    if (!relativity::enabled() || perspective_ != 0 || pinnedPose_) return {0.0, 0.0, 0.0};
+    const auto look = Look{viewYaw(), player_.pitch}.forward();
+    const std::array<double, 3> v = observerVelocity();
+    const double speed2 = relativity::dot(v, v), l = services_.options.relativityEyes;
+    const relativity::Vec d{look[0], look[1], look[2]};
+    const double shorter = speed2 > 1.0e-12 ? relativity::dot(d, v) / speed2 * (1.0 / relativity::gammaOfVelocity(v, relativity::speedOfLight()) - 1.0) : 0.0;
+    return {l * (d[0] + v[0] * shorter), l * (d[1] + v[1] * shorter), l * (d[2] + v[2] * shorter)};
+}
+
+// What is seen depends on nothing but where things are from the eyes and how fast the two pass each other: this is the velocity of the eyes, the body's and
+// what the turning head adds to it.
+void GameSession::beginRelativisticFrame(const Camera& cam) {
     if (!relativity::enabled()) return;
     std::array<double, 3> beta = observerVelocity();
     for (double& v : beta) v /= relativity::speedOfLight();
+    constexpr double kRadians = 3.14159265358979323846 / 180.0;
+    const double now = exact_ ? playerSeconds_ : std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const double passed = now - headAt_;
+    const std::array<double, 2> turned = {wrapDegrees(static_cast<double>(cam.look.yaw) - static_cast<double>(headYaw_)) * kRadians, static_cast<double>(cam.look.pitch - headPitch_) * kRadians};
+    headYaw_ = cam.look.yaw;
+    headPitch_ = cam.look.pitch;
+    if (headAt_ < 0.0 || passed > 0.5 || perspective_ != 0) {
+        headTurn_ = {};
+    } else if (passed > 0.0) {
+        // (A mouse tells its way in steps that do not fall together with the frames; a head has a mass and turns smoothly.)
+        const double ease = 1.0 - std::exp(-passed / 0.04);
+        for (std::size_t i = 0; i < 2; ++i) headTurn_[i] += (turned[i] / passed - headTurn_[i]) * ease;
+    }
+    headAt_ = now;
+    const double l = services_.options.relativityEyes / relativity::speedOfLight();
+    if (l > 0.0 && (std::abs(headTurn_[0]) > 1.0e-6 || std::abs(headTurn_[1]) > 1.0e-6)) {
+        const double yaw = static_cast<double>(cam.look.yaw) * kRadians, pitch = static_cast<double>(cam.look.pitch) * kRadians;
+        const double sy = std::sin(yaw), cy = std::cos(yaw), sp = std::sin(pitch), cp = std::cos(pitch), a = l * headTurn_[0], b = l * headTurn_[1];
+        // (As a momentum, like every push in the game: however hard the neck pulls, the eyes stay slower than light.)
+        beta = relativity::carriedVelocity(beta, {-a * cy * cp + b * sy * sp, -b * cp, -a * sy * cp - b * cy * sp});
+    }
     relativity::clearSource();
     relativity::setObserver(beta);
 }
@@ -215,10 +250,11 @@ bool GameSession::openRelativityLog(const std::filesystem::path& file) {
 void GameSession::logRelativisticFrame(const Camera& cam, int width, int height) {
     if (relativityLog_ == nullptr) return;
     const std::array<double, 3> v = observerVelocity();
+    const relativity::Vec eyes = relativity::observer();
     std::fprintf(relativityLog_,
-                 "{\"frame\":%lld,\"c\":%.6f,\"player_s\":%.6f,\"world_s\":%.6f,\"world_ticks\":%lld,\"player_ticks\":%.0f,\"partial\":%.6f,\"eye\":[%.6f,%.6f,%.6f],\"v\":[%.16g,%.16g,%.16g],"
+                 "{\"beta\":[%.17g,%.17g,%.17g],\"frame\":%lld,\"c\":%.6f,\"player_s\":%.6f,\"world_s\":%.6f,\"world_ticks\":%lld,\"player_ticks\":%.0f,\"partial\":%.6f,\"eye\":[%.6f,%.6f,%.6f],\"v\":[%.16g,%.16g,%.16g],"
                  "\"w\":[%.10g,%.10g,%.10g],\"pace\":%.4f,\"unseen\":%zu,\"yaw\":%.5f,\"pitch\":%.5f,\"fov\":%.5f,\"size\":[%d,%d],\"target\":[%d,%d,%d,%d]}\n",
-                 relativityFrame_++, relativity::speedOfLight(), playerSeconds_, worldSeconds_, worldTicks_, playerAgeTicks_, partialTick_, cam.x, cam.y, cam.z, v[0], v[1], v[2],
+                 eyes[0], eyes[1], eyes[2], relativityFrame_++, relativity::speedOfLight(), playerSeconds_, worldSeconds_, worldTicks_, playerAgeTicks_, partialTick_, cam.x, cam.y, cam.z, v[0], v[1], v[2],
                  player_.vx * kTicksPerSecond, player_.vy * kTicksPerSecond, player_.vz * kTicksPerSecond, pace_, renderer_.unseenEdits(), static_cast<double>(cam.look.yaw), static_cast<double>(cam.look.pitch),
                  static_cast<double>(cam.fov), width, height, target_ ? 1 : 0, target_ ? target_->x : 0, target_ ? target_->y : 0, target_ ? target_->z : 0);
     std::fflush(relativityLog_);
@@ -331,6 +367,13 @@ bool GameSession::relativityCommand(const std::string& line) {
         addChatMessage(text);
         return true;
     }
+    if (what == "eyes" && number(value, n) && n >= 0.0 && n <= 50.0) {
+        services_.options.relativityEyes = n / 100.0;
+        char text[120];
+        std::snprintf(text, sizeof text, n > 0.0 ? "Your eyes are %g cm in front of your neck: they move when you turn your head" : "Your eyes are where your head turns: turning does not move them", n);
+        addChatMessage(text);
+        return true;
+    }
     if (what == "show" && (value == "on" || value == "off")) {
         services_.options.relativityHud = value == "on";
         return true;
@@ -339,6 +382,7 @@ bool GameSession::relativityCommand(const std::string& line) {
     for (const char* help : {"§7/relativity speed <blocks per second>|off  (or /lightspeed <n>): how fast light goes", "§7/relativity boost <99.9999%|0.9>: fly the way you look, that fast",
                              "§7/relativity stop", "§7/relativity coast on|off: flying with no top speed, ever faster while you hold W", "§7/relativity beaming <0..1>: how much of the brightness change is shown",
                              "§7/relativity invisible <0..1>: how bright things are in infrared and ultraviolet (0: black)",
+                             "§7/relativity eyes <0..50>: how many centimetres your eyes are in front of your neck; they swing when you turn your head",
                              "§7/relativity show on|off: the line with your speed"}) {
         addChatMessage(help);
     }

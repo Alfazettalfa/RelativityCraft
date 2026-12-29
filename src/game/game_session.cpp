@@ -1004,6 +1004,10 @@ Camera GameSession::camera() const {
     c.x = eye[0];
     c.y = eye[1];
     c.z = eye[2];
+    const auto ahead = eyesFromNeck();
+    c.x += ahead[0];
+    c.y += ahead[1];
+    c.z += ahead[2];
     c.look = {viewYaw(), player_.pitch};  // the mouse moves the view at once, between ticks too
     c.fov = static_cast<float>(services_.options.fov) * (fovModifierO_ + (fovModifier_ - fovModifierO_) * static_cast<float>(partialTick_));
     if (services_.options.bobView && !pinnedPose_) {

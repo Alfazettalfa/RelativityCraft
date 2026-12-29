@@ -496,7 +496,9 @@ void GameSession::interact(double dt, bool active) {
     if (sleeping_) return;
     // (what is seen in the middle of the picture lies in another direction for a player who moves near the speed of light)
     const auto look = relativity::enabled() ? relativity::worldDirection(Look{player_.yaw, player_.pitch}.forward(), relativity::observer()) : Look{player_.yaw, player_.pitch}.forward();
-    const std::array<double, 3> eye = player_.eyePosition(partialTick_);
+    std::array<double, 3> eye = player_.eyePosition(partialTick_);
+    const auto fromNeck = eyesFromNeck();
+    for (std::size_t i = 0; i < 3; ++i) eye[i] += fromNeck[i];
     target_ = raycastBlocks(renderer_.level(), eye, look, kReach);
     // End portal frames have a raised outline. If a stale or minimal outline table omitted that shape, the normal ray
     // would miss the frame and the EnderEyeItem fallback would launch the eye. A frame-specific cell probe keeps the

@@ -247,7 +247,7 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
 
 void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
     const Camera cam = camera();
-    beginRelativisticFrame();
+    beginRelativisticFrame(cam);
     logRelativisticFrame(cam, framebufferWidth, framebufferHeight);
     if (framebufferWidth > 0 && framebufferHeight > 0) lastAspect_ = static_cast<float>(framebufferWidth) / static_cast<float>(framebufferHeight);
     // What the player is doing with the item in their hand, for every icon the GUI draws this frame: the game's own GUI hands
