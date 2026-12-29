@@ -728,6 +728,7 @@ GameSession::~GameSession() {
     if (services_.wasmMods) services_.wasmMods->setBridge({});  // (nothing of this world may be reached from a mod once it is gone)
     if (remote_) net::setComponentTranslator(nullptr);
     if (relativityLog_ != nullptr) std::fclose(relativityLog_);
+    letArrive(true);  // (what is still on its way is not saved: it comes to where it was going first)
     save();
     finishSaving();  // (save() returns early in some cases: an autosave may still be writing)
 }
@@ -1110,6 +1111,7 @@ void GameSession::dropUnsupported(Block gone, int x, int y, int z) {
 }
 
 bool GameSession::setBlock(int x, int y, int z, Block block) {
+    if (handReachesFor(x, y, z, block)) return true;  // (the player's hand is on its way there)
     const Block old = renderer_.level().block(x, y, z);
     if (!renderer_.setBlock(x, y, z, block)) return false;
     // Falcon's own mods hear of a block appearing. Not of air (a break is breakBlockAt's own event), and not while a mod is running: its own setBlock comes back
@@ -1157,6 +1159,14 @@ bool GameSession::setBlock(int x, int y, int z, Block block) {
             const Block placed = support_->afterNeighborChange(block, x, y, z, at, &light);
             if (placed != block) renderer_.setBlock(x, y, z, placed);
         }
+        if (relativity::enabled()) {  // each of them hears of it when light has come to it, and tells its own neighbours if it changes
+            static constexpr int kDir[6][3] = {{0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0}};
+            for (const auto& d : kDir) {
+                const int nx = x + d[0], ny = y + d[1], nz = z + d[2];
+                if (ny >= kMinY && ny < kMaxY && !registry_->isAir(at(nx, ny, nz))) afterLight(1.0, [this, nx, ny, nz] { neighbourHears(nx, ny, nz); });
+            }
+            return true;
+        }
         std::vector<std::array<int, 3>> pending{{x, y, z}};
         for (int guard = 0; !pending.empty() && guard < 256; ++guard) {
             const std::array<int, 3> c = pending.back();
@@ -1183,6 +1193,30 @@ bool GameSession::setBlock(int x, int y, int z, Block block) {
         }
     }
     return true;
+}
+
+void GameSession::neighbourHears(int x, int y, int z) {
+    const Level& level = renderer_.level();
+    if (!level.isLoaded(x, z)) return;
+    const BlockSupport::Reader at = [&level](int bx, int by, int bz) { return level.block(bx, by, bz); };
+    const BlockSupport::LightReader light = [this](int lx, int ly, int lz) { return rawBrightnessAt(lx, ly, lz); };
+    const Block neighbour = at(x, y, z);
+    Block now = support_ ? support_->afterNeighborChange(neighbour, x, y, z, at, &light) : neighbour;
+    if (physics_ && now == neighbour) now = physics_->afterNeighborChange(neighbour, x, y, z, at);
+    if (now == neighbour) return;
+    const bool destroyed = registry_->isAir(now);
+    if (destroyed && registry_->state(neighbour).has(kStateWater)) {
+        if (const auto water = registry_->find("water")) now = *water;
+    }
+    if (!renderer_.setBlock(x, y, z, now)) return;
+    if (destroyed) dropUnsupported(neighbour, x, y, z);
+    fluids_.blockChanged(level, x, y, z);
+    lavaFluids_.blockChanged(level, x, y, z);
+    static constexpr int kDir[6][3] = {{0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0}};
+    for (const auto& d : kDir) {
+        const int nx = x + d[0], ny = y + d[1], nz = z + d[2];
+        if (ny >= kMinY && ny < kMaxY && !registry_->isAir(at(nx, ny, nz))) afterLight(1.0, [this, nx, ny, nz] { neighbourHears(nx, ny, nz); });
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1375,6 +1409,7 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
     renderer_.setLodZoom(1.0f / std::max(0.05f, fovModifier_));  // (the LOD quadtree refines with the zoom, and builds the cone looked through first)
     // (the frame is drawn between the last two ticks)
     renderer_.setSlowLight(relativity::enabled() ? relativity::speedOfLight() : 0.0, (static_cast<double>(worldTicks_) - 1.0 + partialTick_) / 20.0, player_.eye());
+    renderer_.setRealSky(services_.options.relativityRealSky);
     if (!relativity::enabled()) particles_.setLight({}, 0.0);
     const bool racing = relativity::enabled() && relativity::length(observerVelocity()) * relativisticRate() > 100.0;  // (chunks come in by the hundred)
     renderer_.update(player_.x, player_.z, distance, racing ? 8.0 : ready_ ? 1.5 : 6.0);

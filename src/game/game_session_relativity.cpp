@@ -183,7 +183,7 @@ void GameSession::recordTrails() {
 }
 
 // The mob as its light shows it to an eye at `eye` now (light_trails.hpp: momentSeen). False when no light of it arrives: it is too new, or gone too long.
-bool GameSession::mobAsSeen(const Mob& now, const std::array<double, 3>& eye, Mob& seen) {
+bool GameSession::mobAsSeen(const Mob& now, const std::array<double, 3>& eye, Mob& seen, MobPast& past) {
     const auto found = mobSim_->trails().find(now.id);
     if (found == mobSim_->trails().end() || found->second.samples.empty()) return false;
     const std::deque<MobSample>& samples = found->second.samples;
@@ -231,7 +231,34 @@ bool GameSession::mobAsSeen(const Mob& now, const std::array<double, 3>& eye, Mo
     if (t >= 0.0) {
         beta = {(b.x - a.x) / c, (b.y - a.y) / c, (b.z - a.z) / c};
     }
-    relativity::setSource(beta, distanceAt(t));
+    relativity::setSource(beta, {seen.x - eye[0], seen.y + middle - eye[1], seen.z - eye[2]});
+    // And how it was at other moments, for the light of its feet and its tail. (Before its first sample it stood there; the moment after the last one is guessed from the two before.)
+    const double first = static_cast<double>(found->second.lastTick) - newest;  // the tick of the first sample
+    past.present = first + present;
+    past.seen = first + t;
+    past.lightPerTick = c;
+    past.middle = middle;
+    past.poseAt = [&samples, first, newest](double tick, MobPose& pose) {
+        const double when = tick - first;
+        const auto i = static_cast<std::size_t>(std::clamp(std::floor(when), 0.0, std::max(0.0, newest - 1.0)));
+        const MobSample &from = samples[i], &to = samples[std::min(i + 1, samples.size() - 1)];
+        const double share = std::max(0.0, when - static_cast<double>(i));
+        const auto between = [share](double x, double y) { return x + (y - x) * share; };
+        const auto turned = [share](float x, float y) { return static_cast<float>(static_cast<double>(x) + wrapDegrees(static_cast<double>(y) - static_cast<double>(x)) * share); };
+        const auto soft = [&between](float x, float y) { return static_cast<float>(between(static_cast<double>(x), static_cast<double>(y))); };
+        pose.position = {between(from.x, to.x), between(from.y, to.y), between(from.z, to.z)};
+        pose.bodyYaw = turned(from.yaw, to.yaw);
+        pose.headYaw = turned(from.headYaw, to.headYaw);
+        pose.headPitch = soft(from.headPitch, to.headPitch);
+        pose.walkPosition = soft(from.limbPos, to.limbPos);
+        pose.walkSpeed = std::clamp(soft(from.limbSpeed, to.limbSpeed), 0.0f, 1.0f);
+        pose.ageTicks = static_cast<double>(from.age) + share;
+        pose.action = soft(from.action, to.action);
+        pose.flapTime = soft(from.flapTime, to.flapTime);
+        if (from.fuse > 0) pose.swell = (static_cast<float>(from.fuse) + static_cast<float>(from.fuseDir > 0 ? share : -share)) / 28.0f;
+        else pose.swell = 0.0f;
+        pose.death = from.health > 0.0f ? 0.0f : static_cast<float>(from.deathTime) + static_cast<float>(share) + 1.0f;
+    };
     if (relativityLog_ != nullptr) {
         std::fprintf(relativityLog_,
                      "{\"mob\":%d,\"type\":\"%s\",\"seen\":[%.6f,%.6f,%.6f],\"now\":[%.6f,%.6f,%.6f],\"delay\":%.6f,\"beta\":[%.7f,%.7f,%.7f],\"height\":%.4f,\"clock_seen\":%.5f,\"clock_now\":%.5f,\"age\":%d}\n",

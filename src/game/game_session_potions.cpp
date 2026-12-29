@@ -5,6 +5,7 @@
 #include "falcon/world/fluids.hpp"
 #include "falcon/world/potions.hpp"
 #include "falcon/world/projectile_rules.hpp"
+#include "falcon/util/relativity.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -181,7 +182,8 @@ void GameSession::tickPotions() {
             // EyeOfEnder.tick from vanilla 26.3: move first, then gently
             // adjust horizontal speed toward the signal target and choose the
             // vertical direction from the target height.
-            const double nx = p.x + p.vx, ny = p.y + p.vy, nz = p.z + p.vz;
+            const relativity::Vec way = relativity::wayOfTick(p.vx, p.vy, p.vz);
+            const double nx = p.x + way[0], ny = p.y + way[1], nz = p.z + way[2];
             if (p.hasTarget) {
                 const double dx = p.targetX - nx, dz = p.targetZ - nz;
                 const double horizontal = std::sqrt(dx * dx + dz * dz);
@@ -217,9 +219,10 @@ void GameSession::tickPotions() {
             ++it;
             continue;
         }
-        p.x += p.vx;
-        p.y += p.vy;
-        p.z += p.vz;
+        const relativity::Vec way = relativity::wayOfTick(p.vx, p.vy, p.vz);
+        p.x += way[0];
+        p.y += way[1];
+        p.z += way[2];
         const Aabb box = {p.x - kPotionHalf, p.y - kPotionHalf, p.z - kPotionHalf, p.x + kPotionHalf, p.y + kPotionHalf, p.z + kPotionHalf};
         bool hit = false;
         const Level& world = renderer_.level();
@@ -404,7 +407,10 @@ void GameSession::breakThrowable(const LocalPotion& shot) {
             log::line("ender pearl: an endermite came with it at %.2f %.2f %.2f\n", player_.x, player_.y, player_.z);  // (a test aid)
         }
         for (int i = 0; i < 32; ++i) particles_.spawnNamed("portal", shot.x, shot.y + randomFloat() * 2.0, shot.z, gaussian(), 0.0, gaussian());  // (ThrownEnderpearl.onHit)
-        teleportToPearl(shot);
+        // (While light is slow: the news that it has landed has to come to the thrower, and they have the way to go.)
+        afterLight(2.0 * std::hypot(shot.x - player_.x, shot.y - player_.y, shot.z - player_.z), [this, shot] {
+            if (!dead_) teleportToPearl(shot);
+        });
         return;
     }
     if (kind == "ender_eye") {

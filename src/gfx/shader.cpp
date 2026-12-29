@@ -12,7 +12,7 @@
 
 namespace falcon {
 
-static constexpr int kEyeUnit = 15;  // (the texture unit of the relativity library's table)
+static constexpr int kEyeUnit = static_cast<int>(relativity::kEyeUnit);
 namespace {
 
 gl::GLuint compile(gl::GLenum type, const char* source, const char* name) {
@@ -165,10 +165,11 @@ ShaderProgram::ShaderProgram(const char* name, const char* vertexSource,
     }
     if (relativity::enabled()) {
         relativity_ = {uniform("uRelMomentum"), uniform("uRelGamma"),          uniform("uRelBeaming"),   uniform("uRelSource"),
-                       uniform("uRelSourceMomentum"), uniform("uRelDistance"), 0};
+                       uniform("uRelSourceMomentum"), uniform("uRelMiddle"), uniform("uRelDistance"), uniform("uRelTick"), 0};
         if (const gl::GLint table = uniform("uRelEye"); table >= 0) {
             gl::UseProgram(id_);
             gl::Uniform1i(table, kEyeUnit);
+            if (const gl::GLint flow = uniform("uRelFlow"); flow >= 0) gl::Uniform1i(flow, static_cast<gl::GLint>(relativity::kFlowUnit));
         }
     }
 }
@@ -222,6 +223,8 @@ void ShaderProgram::use() const {
     if (relativity_.beaming >= 0) gl::Uniform1f(relativity_.beaming, static_cast<float>(relativity::beaming()));
     if (relativity_.source >= 0) gl::Uniform3f(relativity_.source, now.sourceBeta[0], now.sourceBeta[1], now.sourceBeta[2]);
     if (relativity_.sourceMomentum >= 0) gl::Uniform4f(relativity_.sourceMomentum, now.sourceMomentum[0], now.sourceMomentum[1], now.sourceMomentum[2], now.sourceGamma);
+    if (relativity_.tick >= 0) gl::Uniform1f(relativity_.tick, relativity::enabled() ? static_cast<float>(20.0 / relativity::speedOfLight()) : 0.0f);
+    if (relativity_.middle >= 0) gl::Uniform3f(relativity_.middle, now.sourceMiddle[0], now.sourceMiddle[1], now.sourceMiddle[2]);
     if (relativity_.distance >= 0) gl::Uniform1f(relativity_.distance, now.sourceDistance);
 }
 

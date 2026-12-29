@@ -106,7 +106,7 @@ GameSession::Blow GameSession::blowDamage() {
 // sweeping edge), the sounds, and a weapon that wears a little.
 void GameSession::attackMob(int id) {
     const ItemStack& held = inventory_.selectedItem();
-    const Blow blow = blowDamage();
+    const Blow blow = landing_ ? *landing_ : blowDamage();
     const bool strong = blow.strength > 0.9f;
     const bool crit = blow.crit;
     const bool sprintHit = strong && player_.sprinting;
@@ -281,6 +281,17 @@ void GameSession::shatterPot(int x, int y, int z) {
 }
 
 void GameSession::breakBlockAt(int x, int y, int z, bool survival) {
+    if (reaching_) {  // the hand is on its way there: it breaks when the blow has come to it (if it is still there then)
+        const Block aimed = renderer_.level().block(x, y, z);
+        const std::array<int, 3> at = {x, y, z};
+        swingArm();
+        if (!awaited_.insert(at).second) return;
+        afterLight(reachTo(x, y, z), [this, x, y, z, survival, aimed, at] {
+            awaited_.erase(at);
+            if (registry_->state(renderer_.level().block(x, y, z)).block == registry_->state(aimed).block) breakBlockAt(x, y, z, survival);
+        });
+        return;
+    }
     const Block broken = renderer_.level().block(x, y, z);
     // Block.playerWillDestroy, which ServerPlayerGameMode.destroyBlock calls just before the block goes (the creative instant break goes through the
     // same call): a piece of string cut with shears in the main hand is left disarmed, which is what lets a tripwire line be taken apart without letting
@@ -499,7 +510,20 @@ void GameSession::interact(double dt, bool active) {
     std::array<double, 3> eye = player_.eyePosition(partialTick_);
     const auto fromNeck = eyesFromNeck();
     for (std::size_t i = 0; i < 3; ++i) eye[i] += fromNeck[i];
-    target_ = raycastBlocks(renderer_.level(), eye, look, kReach);
+    // (they can aim only at what they see: a block whose light has not come yet is not there for them, and one that is gone still is)
+    std::function<Block(int, int, int)> seen;
+    if (relativity::enabled() && !remote_) seen = [this](int bx, int by, int bz) { return renderer_.blockAsSeen(bx, by, bz); };
+    target_ = raycastBlocks(renderer_.level(), eye, look, kReach, seen);
+    const Reaching hands(*this, eye);  // (what they do to blocks from here on is done when it could have got there)
+    if (target_ && !awaited_.empty()) {
+        // A click is on its way to this block, or to the place before it: until that has come, there is nothing there to click on.
+        static constexpr int kBefore[6][3] = {{0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0}};
+        std::array<int, 3> before = {target_->x, target_->y, target_->z};
+        const int f = target_->face;
+        const int* d = kBefore[f == kDown ? 0 : f == kUp ? 1 : f == kNorth ? 2 : f == kSouth ? 3 : f == kWest ? 4 : 5];
+        for (std::size_t i = 0; i < 3; ++i) before[i] += d[i];
+        if (awaited_.count({target_->x, target_->y, target_->z}) != 0 || awaited_.count(before) != 0) target_.reset();
+    }
     // End portal frames have a raised outline. If a stale or minimal outline table omitted that shape, the normal ray
     // would miss the frame and the EnderEyeItem fallback would launch the eye. A frame-specific cell probe keeps the
     // interaction reliable without changing how any other block is aimed at.
@@ -616,7 +640,7 @@ void GameSession::interact(double dt, bool active) {
                 useStack.shrink(1);
                 if (useStack.isEmpty()) useStack = ItemStack();
             }
-            tryActivateEndPortal(target_->x, target_->y, target_->z);
+            afterLight(reachTo(target_->x, target_->y, target_->z) + 1.0e-3, [this, at = std::array<int, 3>{target_->x, target_->y, target_->z}] { tryActivateEndPortal(at[0], at[1], at[2]); });  // (once the eye is in)
             placeCooldown_ = kPlaceDelay;
             return;
         }
@@ -661,10 +685,19 @@ void GameSession::interact(double dt, bool active) {
         consider(2, cart, cartDistance);
         consider(3, hanging, hangingDistance);
         consider(4, modEntity, modEntityDistance);
+        if (reaching_ && freshPress) {
+            // The blow goes out along the look as fast as light, and hits what it meets on its way: aim ahead of what runs.
+            blows_.push_back({eye, look, pickReach, static_cast<double>(worldTicks_), 0.0, blowDamage()});
+            if (nearest < 0) {
+                hand_.resetAttackStrength();
+                sinceAttack_ = 0;
+            }
+        }
         if (nearest >= 0) {
             stopDigging();
             if (freshPress) {
-                if (nearest == 0) attackMob(mob);
+                if (reaching_) {}  // (it is on its way)
+                else if (nearest == 0) attackMob(mob);
                 else if (nearest == 1) attackLocalBoat(boat);
                 else if (nearest == 2) attackLocalMinecart(cart);
                 else if (nearest == 4) attackModEntity(modEntity);  // (a mod's own entity: the mod hears of the blow before it lands)
@@ -863,7 +896,8 @@ void GameSession::interact(double dt, bool active) {
         if (useSpear && mobSim_ && info_.gameType != 3) {
             const int mob = mobSim_->pick(eye, look, std::min(4.0, target_ ? target_->distance : 4.0));
             if (mob >= 0) {
-                attackMob(mob);
+                if (reaching_) blows_.push_back({eye, look, std::min(4.0, target_ ? target_->distance : 4.0), static_cast<double>(worldTicks_), 0.0, blowDamage()});
+                else attackMob(mob);
                 swingArm(useOffHand);
                 hand_.resetAttackStrength();
                 sinceAttack_ = 0;
@@ -1082,10 +1116,10 @@ void GameSession::interact(double dt, bool active) {
         if (target_->y > kMinY) {  // the floor of the world stays
             if (remote_) remote_->sendDig(net::kActionStartDestroy, target_->x, target_->y, target_->z, target_->face);
             breakBlockAt(target_->x, target_->y, target_->z, false);
-            target_ = raycastBlocks(renderer_.level(), eye, look, kReach);
+            target_ = raycastBlocks(renderer_.level(), eye, look, kReach, seen);
         }
     }
-    if (attack && !creative()) target_ = raycastBlocks(renderer_.level(), eye, look, kReach);  // (a block that was dug is gone: aim past it)
+    if (attack && !creative()) target_ = raycastBlocks(renderer_.level(), eye, look, kReach, seen);  // (a block that was dug is gone: aim past it)
     if (use && placeCooldown_ <= 0.0 && target_) {
         placeCooldown_ = kPlaceDelay;
         if (remote_ && !useItemRemote()) return;  // (the server answers a lever, a chest ...: only a block put down is shown at once)
@@ -1307,9 +1341,6 @@ void GameSession::interact(double dt, bool active) {
             const bool roomAbove = !tall || (place[1] + 1 < kMaxY && registry_->state(at(place[0], place[1] + 1, place[2])).has(kStateReplaceable));
             const bool stands = !support_ || support_->canSurvive(placed, place[0], place[1], place[2], at, &light);
             if (registry_->isAir(placed) || !roomAbove || !stands) return false;
-            if (tall) {  // a tall plant or a door is two blocks: the upper half first, so the lower one finds its other half
-                renderer_.setBlock(place[0], place[1] + 1, place[2], support_->upperHalf(placed));
-            }
             // A bed is two blocks along the way it faces; the head is put in beside the foot, or the whole bed stays out.
             std::array<int, 3> bedHead{};
             bool bed = false;
@@ -1324,6 +1355,11 @@ void GameSession::interact(double dt, bool active) {
                 const Block head = registry_->with(placed, "part", "head");
                 if (!bedRoom || (support_ && !support_->canSurvive(head, bedHead[0], bedHead[1], bedHead[2], at))) return false;
                 bed = true;
+            }
+            // What becomes of it once it is down (a golem, a double chest, a line of rails) is worked out there and then: while light is slow, when the hand could have got there.
+            const auto putDown = [this, placed, tall, bed, bedHead, place = std::array<int, 3>{place[0], place[1], place[2]}, item = placing.copyWithCount(1)] {
+            if (tall) {  // a tall plant or a door is two blocks: the upper half first, so the lower one finds its other half
+                renderer_.setBlock(place[0], place[1] + 1, place[2], support_->upperHalf(placed));
             }
             if (bed) renderer_.setBlock(bedHead[0], bedHead[1], bedHead[2], registry_->with(placed, "part", "head"));  // (before the foot, so it finds it)
             setBlock(place[0], place[1], place[2], placed);
@@ -1349,28 +1385,41 @@ void GameSession::interact(double dt, bool active) {
                 }
             }
             if (!remote_ && isRail(*registry_, placed)) {
-                connectRail(*registry_, place[0], place[1], place[2], at, [this](int bx, int by, int bz, Block b) { setBlock(bx, by, bz, b); },
+                connectRail(*registry_, place[0], place[1], place[2], [this](int bx, int by, int bz) { return renderer_.level().block(bx, by, bz); }, [this](int bx, int by, int bz, Block b) { setBlock(bx, by, bz, b); },
                             redstone_ && redstone_->hasNeighborSignal(place[0], place[1], place[2]), true);
             }
             // A sculk sensor within eight blocks hears the block go down (VibrationSystem: BLOCK_PLACE).
             if (redstone_) redstone_->vibrate(place[0], place[1], place[2], vibration::blockPlace);
             if (!remote_) connectChest(place[0], place[1], place[2]);  // a chest next to a single chest makes a double one
-            swingArm(offhand);
             {  // the place sound of the new block
                 const std::array<double, 3> where = {place[0] + 0.5, place[1] + 0.5, place[2] + 0.5};
                 const BlockType& type = registry_->type(placed);
                 playBlockSound(placed, "place", breakOrPlaceMix(type.soundVolume, type.soundPitch), SoundSource::Blocks, &where);
             }
             // (a shulker box put down has what it was carrying)
-            if (!remote_ && !placing.contents.empty() && registry_->type(placed).name.ends_with("shulker_box")) {
+            if (!remote_ && !item.contents.empty() && registry_->type(placed).name.ends_with("shulker_box")) {
                 BlockStorage& box = storages_.ensure({place[0], place[1], place[2]}, StorageKind::Shulker);
-                for (int i = 0; i < box.items.size() && i < static_cast<int>(placing.contents.size()); ++i) box.items.item(i) = placing.contents[static_cast<std::size_t>(i)];
+                for (int i = 0; i < box.items.size() && i < static_cast<int>(item.contents.size()); ++i) box.items.item(i) = item.contents[static_cast<std::size_t>(i)];
             }
             // (DecoratedPotBlockEntity.applyImplicitComponents: a pot put down has the sherds its item carried)
             if (!remote_ && registry_->type(placed).name == "decorated_pot") {
-                if (const std::string_view sherds = componentValue(placing.components, "pot_decorations"); !sherds.empty()) {
+                if (const std::string_view sherds = componentValue(item.components, "pot_decorations"); !sherds.empty()) {
                     storages_.ensure({place[0], place[1], place[2]}, StorageKind::DecoratedPot).sherds = std::string(sherds);
                 }
+            }
+            };
+            swingArm(offhand);
+            if (reaching_) {
+                const std::array<int, 3> cell = {place[0], place[1], place[2]};
+                const Block was = at(cell[0], cell[1], cell[2]);
+                awaited_.insert(cell);
+                afterLight(reachTo(cell[0], cell[1], cell[2]), [this, cell, was, putDown, item = placing.copyWithCount(1)] {
+                    awaited_.erase(cell);
+                    if (registry_->state(renderer_.level().block(cell[0], cell[1], cell[2])).block == registry_->state(was).block) putDown();
+                    else if (!creative()) itemEntities_.spawn(item, cell[0] + 0.5, cell[1] + 0.5, cell[2] + 0.5, 0.0, 0.2, 0.0, 10, 0.0f);  // (something else has come to stand there)
+                });
+            } else {
+                putDown();
             }
             if (!creative() && !remote_) {
                 placing.shrink(1);

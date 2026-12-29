@@ -308,6 +308,22 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
     if (remote_) return false;
     const Block block = renderer_.level().block(x, y, z);
     const std::string& name = registry_->type(block).name;
+    if (reaching_) {  // the click has to get there, and the sight of what is in it has to come back
+        static const std::set<std::string> kWindows = {"crafting_table", "anvil",       "chipped_anvil", "damaged_anvil",     "enchanting_table", "stonecutter",
+                                                       "loom",           "grindstone", "smithing_table", "cartography_table", "beacon",           "crafter"};
+        BlockStorage* lectern = name == "lectern" ? storages_.find({x, y, z}) : nullptr;
+        const bool window = name == "lectern" ? lectern != nullptr && !lectern->items.item(0).isEmpty()
+                                              : kWindows.count(name) != 0 || (behaviours_ ? storageKindOf(*registry_, *behaviours_, block) : storageKindOf(name)) != StorageKind::None;
+        if (!window) return false;
+        const std::array<int, 3> at = {x, y, z};
+        if (awaited_.insert(at).second) {
+            afterLight(2.0 * reachTo(x, y, z), [this, at, block] {
+                awaited_.erase(at);
+                if (!dead_ && registry_->state(renderer_.level().block(at[0], at[1], at[2])).block == registry_->state(block).block) useBlockContainer(at[0], at[1], at[2]);
+            });
+        }
+        return true;
+    }
     const auto text = [this](const std::string& key) { return services_.language.get(key); };
     if (name == "crafting_table") {
         openLocalMenu(RemoteMenuKind::Crafting, 0, nullptr, true, text("container.crafting"), StorageKind::None, nullptr);

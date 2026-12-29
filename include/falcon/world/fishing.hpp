@@ -6,6 +6,7 @@
 // is the part that casts it in a world, rolls the loot and draws it.
 
 #include "falcon/world/weather.hpp"
+#include "falcon/util/relativity.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -203,7 +204,7 @@ struct FishingBobber {
 private:
     // The move, in steps small enough that the bobber cannot pass through a block or the water's surface between two of them.
     void move(const FishingLevel& level) {
-        const double dx = vx, dy = vy, dz = vz;
+        const auto [dx, dy, dz] = relativity::wayOfTick(vx, vy, vz);
         const double length = std::sqrt(dx * dx + dy * dy + dz * dz);
         const int steps = std::max(1, static_cast<int>(std::ceil(length / 0.2)));
         for (int i = 0; i < steps; ++i) {

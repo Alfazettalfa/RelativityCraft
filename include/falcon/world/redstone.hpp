@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <map>
@@ -15,6 +16,9 @@
 #include <random>
 #include <set>
 #include <string>
+#include <tuple>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace falcon {
@@ -126,7 +130,9 @@ public:
     [[nodiscard]] std::optional<std::array<int, 3>> lightningRodNear(int x, int z, const std::function<bool(int, int, int)>& open) const;
     // The strength of the signal a block gives a neighbour (for the debug screen and the tests): the best of its six neighbours.
     [[nodiscard]] int bestNeighborSignal(int x, int y, int z) const;
-    [[nodiscard]] int pending() const { return static_cast<int>(due_.size()); }
+    [[nodiscard]] int pending() const { return static_cast<int>(due_.size() + looks_.size()); }
+    // While light is slow (util/relativity.hpp): what is still on its way arrives now, before the world is saved and left. (What is on its way is not saved.)
+    void settle();
 
 private:
     enum Kind : std::uint8_t { kNone, kWire, kTorch, kWallTorch, kLever, kStoneButton, kWoodButton, kStonePlate, kWoodPlate, kLightPlate, kHeavyPlate, kLamp, kRedstoneBlock, kRepeater, kComparator, kObserver, kPiston, kDoor, kIronDoor, kTrapdoor, kIronTrapdoor, kGate, kTnt, kDetectorRail, kDispenser, kCrafter, kLectern, kRail, kPlainRail, kNoteBlock, kDaylight, kTarget, kTripwireHook, kTripwire, kSculkSensor, kCalibratedSculkSensor, kCopperBulb, kJukebox, kLightningRod, kTrappedChest, kHopper, kBell, kDripleaf };
@@ -138,7 +144,7 @@ private:
         std::vector<std::array<int, 3>> destroy;
     };
 
-    [[nodiscard]] Block block(int x, int y, int z) const { return level_.block(x, y, z); }
+    [[nodiscard]] Block block(int x, int y, int z) const { return viewing_ ? blockAsSeen(x, y, z) : level_.block(x, y, z); }
     [[nodiscard]] Kind kindOf(Block b) const { return kinds_[registry_.state(b).block]; }
     [[nodiscard]] bool isTrue(Block b, const char* property) const { return registry_.get(b, property) == "true"; }
     [[nodiscard]] int faceOf(Block b, const char* property = "facing") const;
@@ -246,6 +252,61 @@ private:
         if (host_.sound) host_.sound(event, volume, pitch, x + 0.5, y + 0.5, z + 0.5);
     }
 
+    // ---- while light is slow ----
+    // Nothing that happens to a block can matter to another one before light could have gone from the one to the other. So a block does not look at itself again at once when
+    // something changes near it, but when the light of the change gets there; and what it sees then of the blocks around is what they were when their light left. A signal that is
+    // handed on from block to block is never faster than light this way, whatever hands it on.
+    using Cell = std::array<int, 3>;
+    struct CellHash {
+        std::size_t operator()(const Cell& c) const {
+            const std::uint64_t packed = (static_cast<std::uint64_t>(static_cast<std::uint32_t>(c[0])) << 32) ^ (static_cast<std::uint64_t>(static_cast<std::uint32_t>(c[2])) << 12) ^ static_cast<std::uint32_t>(c[1]);
+            return static_cast<std::size_t>((packed ^ (packed >> 29)) * 0x9E3779B97F4A7C15ULL >> 16);
+        }
+    };
+    double light_ = 0.0;      // the ticks light needs for a block; 0: none (relativity is off, and none of this is used)
+    double now_ = 0.0;        // the moment that is being worked out (in ticks: a look can fall between two of them)
+    bool viewing_ = false;    // block() is asked by the block at viewer_
+    Cell viewer_{};
+    std::set<std::pair<double, Cell>> looks_;  // when which block looks at itself again
+    struct Was {
+        double until;
+        Block block;
+    };
+    std::unordered_map<Cell, std::deque<Was>, CellHash> past_;  // what stood where before its last changes, for as long as light of it is on its way
+    [[nodiscard]] Block blockAsSeen(int x, int y, int z) const;
+    [[nodiscard]] static double apart(const Cell& a, const Cell& b);
+    void lookAt(const Cell& pos, double when);
+    void followLight();  // reads light_ from the setting
+    void forget();       // what no light tells of any more
+    // Runs `work` as the block at `pos`, at the moment `when`.
+    template <class Work>
+    void as(const Cell& pos, double when, Work&& work) {
+        const bool was = viewing_;
+        const Cell who = viewer_;
+        const double then = now_;
+        viewing_ = light_ > 0.0;
+        viewer_ = pos;
+        now_ = when;
+        work();
+        viewing_ = was;
+        viewer_ = who;
+        now_ = then;
+    }
+    // Dust: a wire has the strongest power that something gives to a wire n steps from it, less n, as that was when the signal set out along the dust. (One wire asking the next for
+    // its power would do as well while it rises, but after the source is gone two wires would hold each other up, one level less at a time.)
+    std::unordered_map<Cell, std::vector<std::pair<double, int>>, CellHash> given_;  // what the blocks round a wire give it: since when, how much
+    void lookAtWire(int x, int y, int z, Block b);
+    [[nodiscard]] int givenToWire(const Cell& wire, double when);
+    [[nodiscard]] int giveNow(int x, int y, int z) const;
+    template <class Read>
+    void wiresReadBy(const Cell& wire, Read&& read) const;
+    // Walks along the dust from `start`, up to fourteen steps: next(cell, go) calls go(to) for the wires it leads to, come(cell, steps, way) hears of each once. `way` is in blocks.
+    template <class Next, class Come>
+    void alongDust(const Cell& start, Next&& next, Come&& come);
+    std::vector<std::uint32_t> walked_;  // (the cells of a box round the start that this walk has been to: the number of the walk)
+    std::uint32_t walk_ = 0;
+    std::set<std::tuple<double, Cell, bool>> strings_;  // when which piece of a tripwire is drawn tight, or let go
+
     const Level& level_;
     const BlockRegistry& registry_;
     std::shared_ptr<const BlockBehaviours> behaviours_;  // may be null: only the game's blocks answer
@@ -272,6 +333,7 @@ private:
     // ComparatorBlockEntity.getOutputSignal: what a comparator is emitting now, which only changes on its own two-tick tick --
     // the block's state has no power property, so this stands in for the block entity the game keeps there.
     std::map<std::array<int, 3>, int> comparatorOut_;
+    std::unordered_map<Cell, std::deque<std::pair<double, int>>, CellHash> comparatorPast_;  // ... and what it gave before, until when, while light is slow
     // RedstoneTorchBlock's own lists: the ticks a torch has toggled at recently (eight in sixty ticks burns it out), and
     // the torches that are dark until the 160-tick tick that lights them again.
     std::map<std::array<int, 3>, std::deque<long long>> torchToggles_;

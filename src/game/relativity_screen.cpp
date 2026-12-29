@@ -67,6 +67,10 @@ void RelativityScreen::addOptions() {
     auto line = makeToggle("Show Speed", services_.options.relativityHud, kSmallWidth, [this](bool on) { services_.options.relativityHud = on; });
     line->tooltip = "A line with your speed, and how much faster the world's time goes than yours.";
     addPair(std::move(coast), std::move(line));
+    auto sky = makeToggle("Real Stars and Milky Way", services_.options.relativityRealSky, kBigWidth, [this](bool on) { services_.options.relativityRealSky = on; });
+    sky->tooltip = "The night sky as it is from the Earth, in place of Minecraft's stars: 7000 real stars, the Milky Way, and the cosmic background, which is far too cold to be seen\n"
+                   "until you fly at some 99.998% of the speed of light. Each shines by its own temperature, so all of it shifts as it would.";
+    addBig(std::move(sky));
     if (services_.landscapeFiles && !services_.minecraftLandscape) {
         auto ask = makeToggle("Ask About Minecraft's Landscape at the Next Start", services_.landscapeFiles->answer() == LandscapeFiles::Answer::None, kBigWidth, [files = services_.landscapeFiles](bool on) {
             files->setAnswer(on ? LandscapeFiles::Answer::None : LandscapeFiles::Answer::No);

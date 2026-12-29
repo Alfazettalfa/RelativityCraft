@@ -33,6 +33,15 @@ std::size_t WorldRenderer::unseenEdits() const {
     return n;
 }
 
+Block WorldRenderer::blockAsSeen(int x, int y, int z) const {
+    if (const auto found = unseen_.find({chunkOf(x), chunkOf(z)}); found != unseen_.end()) {
+        for (const UnseenEdit& e : found->second) {
+            if (e.x == x && e.y == y && e.z == z) return e.was;  // (the oldest of them first)
+        }
+    }
+    return level_.block(x, y, z);
+}
+
 bool WorldRenderer::keepUnseen(int x, int y, int z, Block was) {
     if (slowLight_ <= 0.0) return false;
     if (distance(x + 0.5, y + 0.5, z + 0.5, slowEye_[0], slowEye_[1], slowEye_[2]) < slowLight_ * kSoonest) return false;

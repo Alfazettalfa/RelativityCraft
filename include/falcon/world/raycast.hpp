@@ -4,6 +4,7 @@
 #include "falcon/world/chunk.hpp"
 
 #include <array>
+#include <functional>
 #include <optional>
 
 namespace falcon {
@@ -24,7 +25,8 @@ struct BlockHit {
 // aiming. Any other block is hit only where its OUTLINE is (see BlockOutlines): a torch is a small post, a slab half a block, a fence
 // its posts and rails, and a ray through the empty part of the block's cell goes on to what is behind. `distance` is how far along the
 // ray the outline is hit and `face` the side of it. Nothing is hit inside a block the ray starts in.
+// `seen`: what the eye takes to stand where, if that is not what stands there (while light is slow, a block that has just changed).
 [[nodiscard]] std::optional<BlockHit> raycastBlocks(const Level& level, const std::array<double, 3>& origin,
-                                                    const std::array<double, 3>& direction, double reach);
+                                                    const std::array<double, 3>& direction, double reach, const std::function<Block(int, int, int)>& seen = {});
 
 }  // namespace falcon

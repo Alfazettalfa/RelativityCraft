@@ -6,6 +6,7 @@
 #include "falcon/world/fluids.hpp"
 #include "falcon/world/potions.hpp"
 #include "falcon/world/projectile_rules.hpp"
+#include "falcon/util/relativity.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -420,9 +421,10 @@ void GameSession::tickRockets() {
         r.xo = r.x;
         r.yo = r.y;
         r.zo = r.z;
-        r.x += r.vx;
-        r.y += r.vy;
-        r.z += r.vz;
+        const relativity::Vec way = relativity::wayOfTick(r.vx, r.vy, r.vz);
+        r.x += way[0];
+        r.y += way[1];
+        r.z += way[2];
         ++r.age;
         const int bx = static_cast<int>(std::floor(r.x)), by = static_cast<int>(std::floor(r.y)), bz = static_cast<int>(std::floor(r.z));
         if (by >= kMinY && by < kMaxY && registry_->state(renderer_.level().block(bx, by, bz)).has(kStateFullCollision)) r.age = r.life + 1;
@@ -536,9 +538,10 @@ void GameSession::tickPlayerTridents() {
             t.vx = t.vx * 0.95 + dx * pull;
             t.vy = t.vy * 0.95 + dy * pull;
             t.vz = t.vz * 0.95 + dz * pull;
-            t.x += t.vx;
-            t.y += t.vy;
-            t.z += t.vz;
+            const relativity::Vec way = relativity::wayOfTick(t.vx, t.vy, t.vz);
+            t.x += way[0];
+            t.y += way[1];
+            t.z += way[2];
             ++it;
             continue;
         }
@@ -549,10 +552,11 @@ void GameSession::tickPlayerTridents() {
         }
         bool hitBlock = false;
         int hitBlockX = 0, hitBlockY = 0, hitBlockZ = 0;
+        const relativity::Vec way = relativity::wayOfTick(t.vx, t.vy, t.vz);
         for (int step = 0; step < 2 && !hitBlock; ++step) {
-            t.x += t.vx / 2.0;
-            t.y += t.vy / 2.0;
-            t.z += t.vz / 2.0;
+            t.x += way[0] / 2.0;
+            t.y += way[1] / 2.0;
+            t.z += way[2] / 2.0;
             const int bx = static_cast<int>(std::floor(t.x)), by = static_cast<int>(std::floor(t.y)), bz = static_cast<int>(std::floor(t.z));
             if (by < kMinY) {
                 hitBlock = true;
@@ -567,9 +571,9 @@ void GameSession::tickPlayerTridents() {
                 hitBlockX = bx;
                 hitBlockY = by;
                 hitBlockZ = bz;
-                t.x -= t.vx / 2.0;
-                t.y -= t.vy / 2.0;
-                t.z -= t.vz / 2.0;
+                t.x -= way[0] / 2.0;
+                t.y -= way[1] / 2.0;
+                t.z -= way[2] / 2.0;
             }
         }
         bool hitMob = false;

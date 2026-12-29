@@ -272,6 +272,7 @@ void Player::travelInAir(Vec3 input) {
     const BlockPos below = getOnPos(0.500001f);
     const float friction = onGround ? computeModifiedFriction(registry.state(blockAt(below.x, below.y, below.z)).friction, static_cast<float>(attributes.frictionModifier)) : 1.0f;
     const Vec3 v = handleRelativeFrictionAndCalculateMovement(input, friction);
+    const auto rubbed = [&v](float keep) { return relativity::keptOfTick(static_cast<double>(keep), v.x, 0.0, v.z); };
     double ny = v.y;
     // LivingEntity.getEffectiveGravity: slow falling makes the fall a hundredth of the usual, so the body drifts down.
     const double gravity = effectGravity(attributes.gravity, slowFalling);
@@ -286,9 +287,21 @@ void Player::travelInAir(Vec3 input) {
     const float airDrag = computeModifiedFriction(0.91f, airDragModifier);
     const float horizontal = friction * airDrag;
     const float vertical = computeModifiedFriction(0.98f, airDragModifier);
-    vx = v.x * static_cast<double>(horizontal);
+    const double kept = rubbed(horizontal);
+    vx = v.x * kept;
     vy = ny * static_cast<double>(vertical);
-    vz = v.z * static_cast<double>(horizontal);
+    vz = v.z * kept;
+    if (flying && sprinting && relativity::enabled() && (input.x != 0.0 || input.z != 0.0)) {
+        // Flying at a sprint is one constant force, the way the keys say, with nothing that holds against it: the momentum grows by the same every tick, and the speed gets ever closer to
+        // light's. What goes aside of that way dies away as usual, so it can be steered.
+        const float yawRad = yaw * kDegToRad;
+        const double sn = static_cast<double>(mthSin(yawRad)), cs = static_cast<double>(mthCos(yawRad)), size = std::hypot(input.x, input.z);
+        const double nx = (input.x * cs - input.z * sn) / size, nz = (input.z * cs + input.x * sn) / size, along = v.x * nx + v.z * nz;
+        if (along > 0.0) {
+            vx += nx * along * (1.0 - kept);
+            vz += nz * along * (1.0 - kept);
+        }
+    }
     // LivingEntity.travel: levitation pulls the vertical speed toward its lift (0.05 * (level + 1) a tick) a fifth of the way each tick, after the move.
     if (levitation >= 0) vy += (effectLevitationLift(levitation) - vy) * 0.2;
 }
@@ -324,7 +337,8 @@ void Player::travelInWater(Vec3 input, double gravity, bool falling, double yBef
     moveSelf({vx, vy, vz});
     Vec3 v{vx, vy, vz};
     if (horizontalCollision && onClimbable()) v.y = 0.2;
-    v = {v.x * static_cast<double>(slow), v.y * 0.800000011920929, v.z * static_cast<double>(slow)};
+    const double kept = relativity::keptOfTick(static_cast<double>(slow), v.x, 0.0, v.z);
+    v = {v.x * kept, v.y * 0.800000011920929, v.z * kept};
     const Vec3 adjusted = fluidFallingAdjustedMovement(gravity, falling, v);
     vx = adjusted.x;
     vy = adjusted.y;
@@ -335,16 +349,16 @@ void Player::travelInWater(Vec3 input, double gravity, bool falling, double yBef
 void Player::travelInLava(Vec3 input, double gravity, bool falling, double yBefore) {
     moveRelative(0.02f, input);
     moveSelf({vx, vy, vz});
-    const double threshold = static_cast<double>(eyeHeight_) < 0.4 ? 0.0 : 0.4;
+    const double threshold = static_cast<double>(eyeHeight_) < 0.4 ? 0.0 : 0.4, kept = relativity::keptOfTick(0.5, vx, 0.0, vz);
     if (lavaHeight_ <= threshold) {  // shallow lava
-        const Vec3 adjusted = fluidFallingAdjustedMovement(gravity, falling, {vx * 0.5, vy * 0.800000011920929, vz * 0.5});
+        const Vec3 adjusted = fluidFallingAdjustedMovement(gravity, falling, {vx * kept, vy * 0.800000011920929, vz * kept});
         vx = adjusted.x;
         vy = adjusted.y;
         vz = adjusted.z;
     } else {
-        vx *= 0.5;
+        vx *= kept;
         vy *= 0.5;
-        vz *= 0.5;
+        vz *= kept;
     }
     if (gravity != 0.0) vy += -gravity / 4.0;
     jumpOutOfFluid(yBefore);
@@ -385,17 +399,9 @@ void Player::travel(Vec3 input) {
     if (flying && relativity::enabled() && (coasting || cruising)) {
         flyRocket(input);
     } else if (flying) {
-        const double own = ownTime(), before = vy, bx = vx, bz = vz;
+        const double rises = vy * relativity::keptOfTick(0.6, vx, vy, vz);
         livingTravel(input);
-        // Flying goes by the flier's own clock: a tick of the world is less than a tick of theirs, and pushes and brakes them by that much less. (Else the
-        // faster they were, the more abruptly it would start and stop.) The top momentum is what it always was.
-        const double kept = std::pow(static_cast<double>(computeModifiedFriction(0.91f, static_cast<float>(attributes.airDragModifier))), own - 1.0);
-        if (own < 1.0 && !horizontalCollision && !onGround) {
-            const double push = static_cast<double>(computeModifiedFriction(0.91f, static_cast<float>(attributes.airDragModifier)));
-            vx = (bx + (vx / push - bx) * own) * push * kept;
-            vz = (bz + (vz / push - bz) * own) * push * kept;
-        }
-        vy = before * std::pow(0.6, own);
+        vy = rises;
     } else {
         livingTravel(input);
     }

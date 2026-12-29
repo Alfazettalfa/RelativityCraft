@@ -91,7 +91,8 @@ public:
                 const std::array<double, 3> a = Traits::place(samples[k]), b = Traits::place(samples[std::min(k + 1, samples.size() - 1)]);
                 beta = {(b[0] - a[0]) / light, (b[1] - a[1]) / light, (b[2] - a[2]) / light};
             }
-            relativity::setSource(beta, distanceAt(t));
+            const std::array<double, 3> at = placeAt(t);
+            relativity::setSource(beta, {at[0] - eye[0], at[1] + Traits::kMiddle - eye[1], at[2] - eye[2]});
             draw(seen);
         }
         relativity::clearSource();

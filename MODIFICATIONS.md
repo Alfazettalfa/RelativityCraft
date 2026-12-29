@@ -9,6 +9,7 @@ RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Fa
 * **A picture that is missing** from the game's files or a resource pack is drawn as the magenta and black "missing texture" and said in the log. It closed the game before.
 * **A hang of the graphics card** while relativity is on: the world is no longer drawn with one indirect call for many sections then. See `src/render/world_renderer.cpp`.
 * **Dark dots on snow, slabs and paths**: a side that the block next to it hides is not drawn any more, as in Minecraft. See `findFilledSides` in `src/world/mesher.cpp`.
+* **Arrows that are stuck in a block** are drawn, the way they flew, where they met it. The zoom key is Z unless it was chosen otherwise.
 * **RelativityCraft.exe**, the game in one file with game files of its own: see `src/stand_in_game.cpp` and `tools/relativity/make_game.py`. It asks before it fetches Minecraft's landscape from Mojang: see `src/game/landscape.cpp`.
 * Recordings (`--record`) never open an error window, and scripted worlds can have game rules and timed edits.
 
@@ -21,16 +22,22 @@ RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Fa
 * `include/falcon/game/landscape.hpp`
 * `include/falcon/game/light_trails.hpp`
 * `include/falcon/game/relativity_screen.hpp`
+* `include/falcon/render/picture_flow.hpp`
 * `include/falcon/stand_in_game.hpp`
+* `include/falcon/util/real_sky.hpp`
 * `include/falcon/util/relativity.hpp`
 * `include/falcon/util/threads.hpp`
 * `play.cmd`
+* `src/game/game_session_causality.cpp`
 * `src/game/game_session_relativity.cpp`
 * `src/game/landscape.cpp`
 * `src/game/relativity_screen.cpp`
+* `src/render/picture_flow.cpp`
 * `src/render/world_renderer_slow_light.cpp`
 * `src/stand_in_game.cpp`
+* `src/util/real_sky.cpp`
 * `src/util/relativity.cpp`
+* `src/util/sky_data.cpp`
 * `src/world/mob_senses.cpp`
 * `tests/test_logic_relativity.cpp`
 * `tools/relativity/block_list.py`
@@ -39,6 +46,7 @@ RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Fa
 * `tools/relativity/get_sources.py`
 * `tools/relativity/make_game.py`
 * `tools/relativity/make_placeholder_game.py`
+* `tools/relativity/make_sky.py`
 * `tools/relativity/measure.py`
 * `tools/relativity/newer_blocks.py`
 * `tools/relativity/pictures.py`
@@ -64,18 +72,26 @@ RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Fa
 * `include/falcon/net/server_pack_downloader.hpp`
 * `include/falcon/platform/dirs.hpp`
 * `include/falcon/render/async_cull.hpp`
+* `include/falcon/render/block_models.hpp`
 * `include/falcon/render/camera.hpp`
+* `include/falcon/render/hand_renderer.hpp`
+* `include/falcon/render/mob_renderer.hpp`
 * `include/falcon/render/particle_system.hpp`
 * `include/falcon/render/world_renderer.hpp`
 * `include/falcon/ui/gui_graphics.hpp`
 * `include/falcon/ui/sprite_manager.hpp`
 * `include/falcon/util/distance_sort.hpp`
 * `include/falcon/util/priority_pool.hpp`
+* `include/falcon/world/block_physics.hpp`
 * `include/falcon/world/block_render.hpp`
+* `include/falcon/world/fishing.hpp`
 * `include/falcon/world/level_info.hpp`
+* `include/falcon/world/mesher.hpp`
 * `include/falcon/world/mob.hpp`
 * `include/falcon/world/new_world.hpp`
 * `include/falcon/world/player.hpp`
+* `include/falcon/world/raycast.hpp`
+* `include/falcon/world/redstone.hpp`
 * `src/assets/resource_manager.cpp`
 * `src/client.cpp`
 * `src/client_options.cpp`
@@ -86,10 +102,14 @@ RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Fa
 * `src/game/game_options.cpp`
 * `src/game/game_session.cpp`
 * `src/game/game_session_blocks.cpp`
+* `src/game/game_session_blockuse.cpp`
 * `src/game/game_session_boats.cpp`
+* `src/game/game_session_containers.cpp`
+* `src/game/game_session_dimensions.cpp`
 * `src/game/game_session_fishing.cpp`
 * `src/game/game_session_minecarts.cpp`
 * `src/game/game_session_player.cpp`
+* `src/game/game_session_potions.cpp`
 * `src/game/game_session_projectiles.cpp`
 * `src/game/game_session_render.cpp`
 * `src/game/game_session_thrown.cpp`
@@ -105,6 +125,7 @@ RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Fa
 * `src/platform/dirs.cpp`
 * `src/render/block_models.cpp`
 * `src/render/entity_draw.hpp`
+* `src/render/hand_renderer.cpp`
 * `src/render/mob_renderer.cpp`
 * `src/render/particle_system.cpp`
 * `src/render/sprite_renderer.cpp`
@@ -114,15 +135,22 @@ RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Fa
 * `src/render/world_renderer_internal.hpp`
 * `src/shaderpacks/modrinth.cpp`
 * `src/ui/sprite_manager.cpp`
+* `src/world/block_physics.cpp`
+* `src/world/boat.cpp`
 * `src/world/features.cpp`
+* `src/world/item_entity.cpp`
 * `src/world/level_info.cpp`
 * `src/world/mesher.cpp`
+* `src/world/minecart.cpp`
 * `src/world/mob.cpp`
 * `src/world/mob_brain.hpp`
 * `src/world/mob_special.cpp`
 * `src/world/new_world.cpp`
 * `src/world/player.cpp`
 * `src/world/player_movement.cpp`
+* `src/world/raycast.cpp`
+* `src/world/redstone.cpp`
+* `src/world/xp_orb.cpp`
 * `src/worldgen/density.cpp`
 * `src/worldgen/lod_surface.cpp`
 * `tests/CMakeLists.txt`
@@ -134,3 +162,4 @@ RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Fa
 * `tests/test_logic.cpp`
 * `tests/test_logic.hpp`
 * `tests/test_support.hpp`
+* `tests/test_world_rules.cpp`

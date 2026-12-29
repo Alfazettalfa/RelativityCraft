@@ -6,6 +6,7 @@
 #include "falcon/util/distance_sort.hpp"
 #include "falcon/util/facing_runs.hpp"
 #include "falcon/util/log.hpp"
+#include "falcon/util/real_sky.hpp"
 #include "falcon/util/relativity.hpp"
 #include "world_renderer_internal.hpp"
 
@@ -134,8 +135,25 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
         celestial_.bind(0);  // the sun and the moon
     }
     gl::Uniform1i(skyCelestial_, 0);
+    float adapted = 1.0f;
+    const bool heavens = !underwater_ && !skyState_.endSky && std::hypot(skyState_.sunDir[0], skyState_.sunDir[1], skyState_.sunDir[2]) > 0.5f && realSkyReady();
+    if (heavens) {  // (making it ready may have bound other things)
+        sky_.use();
+        const std::array<double, 9> m = realsky::toGalaxy();
+        for (std::size_t i = 0; i < 3; ++i) gl::Uniform3f(skyAxes_[i], static_cast<float>(m[i * 3]), static_cast<float>(m[i * 3 + 1]), static_cast<float>(m[i * 3 + 2]));
+        gl::Uniform4f(skyGalaxyUnit_, 0.16f / glowAtRest(realsky::kNodes[0]), 0.16f / glowAtRest(realsky::kNodes[1]), 0.16f / glowAtRest(realsky::kNodes[2]), 0.16f / glowAtRest(realsky::kNodes[3]));
+        adapted = eyeAdapted({-view.m[2], -view.m[6], -view.m[10]}, std::atan(std::hypot(tanHalf, tanHalf * aspect)), std::clamp(skyState_.stars * 2.0f, 0.0f, 1.0f));
+        gl::Uniform1f(skyAdapted_, adapted);
+        gl::ActiveTexture(gl::TEXTURE0 + 3);
+        gl::BindTexture(gl::TEXTURE_2D, galaxyTex_);
+        gl::ActiveTexture(gl::TEXTURE0);
+        celestial_.bind(0);
+    }
+    if (skyGalaxy_ >= 0) gl::Uniform1i(skyGalaxy_, 3);
+    if (skyReal_ >= 0) gl::Uniform1f(skyReal_, heavens ? 1.0f : 0.0f);
     gl::BindVertexArray(emptyVao_);
     gl::DrawArrays(gl::TRIANGLES, 0, 3);
+    if (heavens && skyStarsOn_ && skyState_.stars > 0.0f) drawStars(viewProj, framebufferWidth, framebufferHeight, adapted);
     }
     };
     const bool skyAfterLods = skyVisible_ && lodsOn && iris_ == nullptr;
@@ -1289,7 +1307,7 @@ void WorldRenderer::drawSelection(const Camera& camera, int framebufferWidth, in
     const Matrix4f viewProj = perspective(camera.fov, aspect, 0.05f, farPlane) * cameraView(camera);
     // The lines round the block's OUTLINE shape (a torch's small post, a slab's half block, a fence's posts and rails), shifted the
     // way the block is drawn when it is a plant, and a hair bigger so the block's own faces do not hide them.
-    const Block block = level_.block(x, y, z);
+    const Block block = blockAsSeen(x, y, z);
     const OutlineShape& outline = blockOutlines().shape(block);
     if (outline.edges.empty()) return;
     double offsetX = 0.0, offsetZ = 0.0;
@@ -1742,7 +1760,7 @@ void sheetToStream(const Matrix4f& model, const MeshVertex* vertices, std::size_
 
 void WorldRenderer::drawHeld(const Matrix4f& mvp, const Matrix4f& model, IrisObject packKind, const std::vector<MeshVertex>& vertices,
                              const std::array<float, 3>& fogColor, const std::array<float, 2>& fogRange, const std::array<float, 2>& envFog, const TextureArray2D* texture,
-                             const EntitySheet* sheet) {
+                             const EntitySheet* sheet, const Swung* swung) {
     const std::size_t quads = std::min(vertices.size() / 4, kMaxQuadsPerSection);
     if (quads == 0) return;
     // A pack that draws this kind of geometry itself is handed the model in its own vertex stream:
@@ -1788,37 +1806,40 @@ void WorldRenderer::drawHeld(const Matrix4f& mvp, const Matrix4f& model, IrisObj
         gl::BindBuffer(gl::ARRAY_BUFFER, heldVbo_);
     }
     models_.uploadPending();
-    world_.use();
+    if (swung != nullptr) ensureSwungProgram();
+    const TerrainUniforms& u = swung != nullptr ? uniSwung_ : uni_;
+    (swung != nullptr ? swung_ : world_).use();
     // A thing in the world is placed by its model first, since where it is seen is not a matrix; the hand is drawn as it is.
-    const bool placed = uni_.relModelOn >= 0 && !relativity::suspended();
-    gl::UniformMatrix4fv(uni_.viewProj, 1, 0, placed ? lastViewProj_.m.data() : mvp.m.data());
-    if (uni_.relModelOn >= 0) gl::Uniform1f(uni_.relModelOn, placed ? 1.0f : 0.0f);
-    if (placed) gl::UniformMatrix4fv(uni_.relModel, 1, 0, model.m.data());
-    gl::Uniform3f(uni_.offset, 0.0f, 0.0f, 0.0f);
-    gl::Uniform3f(uni_.fogColor, fogColor[0], fogColor[1], fogColor[2]);
-    gl::Uniform2f(uni_.fogRange, fogRange[0], fogRange[1] > fogRange[0] ? 1.0f / (fogRange[1] - fogRange[0]) : 0.0f);
-    gl::Uniform2f(uni_.envFog, envFog[0], envFog[1] > envFog[0] ? 1.0f / (envFog[1] - envFog[0]) : 0.0f);
-    gl::Uniform1f(uni_.gamma, brightness_);
-    gl::Uniform1f(uni_.alphaCut, 0.1f);
-    gl::Uniform1f(uni_.fade, 1.0f);
+    const bool placed = u.relModelOn >= 0 && (swung != nullptr || !relativity::suspended());
+    gl::UniformMatrix4fv(u.viewProj, 1, 0, swung != nullptr ? swung->view.m.data() : placed ? lastViewProj_.m.data() : mvp.m.data());
+    if (u.relModelOn >= 0) gl::Uniform1f(u.relModelOn, placed ? 1.0f : 0.0f);
+    if (placed) gl::UniformMatrix4fv(u.relModel, 1, 0, model.m.data());
+    if (swung != nullptr) gl::UniformMatrix4fv(uSwungMotion_, 1, 0, swung->motion.m.data());
+    gl::Uniform3f(u.offset, 0.0f, 0.0f, 0.0f);
+    gl::Uniform3f(u.fogColor, fogColor[0], fogColor[1], fogColor[2]);
+    gl::Uniform2f(u.fogRange, fogRange[0], fogRange[1] > fogRange[0] ? 1.0f / (fogRange[1] - fogRange[0]) : 0.0f);
+    gl::Uniform2f(u.envFog, envFog[0], envFog[1] > envFog[0] ? 1.0f / (envFog[1] - envFog[0]) : 0.0f);
+    gl::Uniform1f(u.gamma, brightness_);
+    gl::Uniform1f(u.alphaCut, 0.1f);
+    gl::Uniform1f(u.fade, 1.0f);
     if (sheet != nullptr) sheet->array.bind(0);
     else if (texture) texture->bind(0);
     else models_.bindTextures(0);
-    gl::Uniform1i(uni_.tex, 0);
-    gl::Uniform1i(uni_.heldLight, 1);      // (the sampler must not share unit 0 with the block textures, used or not)
-    gl::Uniform1f(uni_.heldOn, 0.0f);      // the held item is lit by its own vertices, not by the volume (its positions are model space)
+    gl::Uniform1i(u.tex, 0);
+    gl::Uniform1i(u.heldLight, 1);      // (the sampler must not share unit 0 with the block textures, used or not)
+    gl::Uniform1f(u.heldOn, 0.0f);      // the held item is lit by its own vertices, not by the volume (its positions are model space)
 
     if (lightmapStale()) updateLightmap();
     gl::ActiveTexture(gl::TEXTURE0 + 2);
     gl::BindTexture(gl::TEXTURE_2D, lightmapTex_);
     gl::ActiveTexture(gl::TEXTURE0);
-gl::Uniform1i(uni_.lightmap, 2);
-    gl::Uniform1f(uni_.instanced, 0.0f);
+gl::Uniform1i(u.lightmap, 2);
+    gl::Uniform1f(u.instanced, 0.0f);
     // The array sampler clamps the pack's atlas index to layer zero for a single-layer entity sheet.
 
     gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(quads * 4 * sizeof(MeshVertex)), source->data(), gl::STREAM_DRAW);
-    gl::DrawElements(terrainPrimitive(), static_cast<gl::GLsizei>(quads * 6), gl::UNSIGNED_INT, nullptr);
-    if (placed) gl::Uniform1f(uni_.relModelOn, 0.0f);
+    gl::DrawElements(swung != nullptr ? gl::TRIANGLES : terrainPrimitive(), static_cast<gl::GLsizei>(quads * 6), gl::UNSIGNED_INT, nullptr);
+    if (placed) gl::Uniform1f(u.relModelOn, 0.0f);
     gl::BindVertexArray(0);
 }
 

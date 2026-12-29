@@ -3,6 +3,7 @@
 
 #include "falcon/world/fluids.hpp"
 #include "falcon/world/player.hpp"
+#include "falcon/util/relativity.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -90,9 +91,10 @@ void pushToOpenSpace(const Level& level, ItemEntity& e) {
     if (best.dx != 0) e.vx = best.dx * kSpeed;
     if (best.dy != 0) e.vy = best.dy * kSpeed;
     if (best.dz != 0) e.vz = best.dz * kSpeed;
-    e.x += e.vx;  // (noPhysics while inside: it moves through the block it is stuck in)
-    e.y += e.vy;
-    e.z += e.vz;
+    const relativity::Vec way = relativity::wayOfTick(e.vx, e.vy, e.vz);
+    e.x += way[0];  // (noPhysics while inside: it moves through the block it is stuck in)
+    e.y += way[1];
+    e.z += way[2];
     e.onGround = false;
 }
 
@@ -217,13 +219,14 @@ void ItemEntities::tick(const Level& level, const std::function<bool(int chunkX,
                 e.vy *= 0.05;
                 e.vz *= 0.25;
             }
-            const auto actual = collideAabb(level, e.box(), e.vx, e.vy, e.vz);
+            const relativity::Vec way = relativity::wayOfTick(e.vx, e.vy, e.vz, e.onGround);
+            const auto actual = collideAabb(level, e.box(), way[0], way[1], way[2]);
             e.x += actual[0];
             e.y += actual[1];
             e.z += actual[2];
-            if (std::abs(e.vx - actual[0]) > 1.0E-5) e.vx = 0.0;  // a wall stops it
-            if (std::abs(e.vz - actual[2]) > 1.0E-5) e.vz = 0.0;
-            const bool verticalHit = std::abs(e.vy - actual[1]) > 1.0E-5;
+            if (std::abs(way[0] - actual[0]) > 1.0E-5) e.vx = 0.0;  // a wall stops it
+            if (std::abs(way[2] - actual[2]) > 1.0E-5) e.vz = 0.0;
+            const bool verticalHit = std::abs(way[1] - actual[1]) > 1.0E-5;
             e.onGround = verticalHit && e.vy < 0.0;
             if (verticalHit) e.vy = 0.0;
             float friction = 0.98f;

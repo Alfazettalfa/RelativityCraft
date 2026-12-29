@@ -16,7 +16,7 @@ inline constexpr float kDegrees = kPi / 180.0f;
 
 inline constexpr char kVertex[] = R"(// vk: entity.vert
 #version 330 core
-//#relativity
+//#relativity-parts
 layout(location = 0) in vec3 aPos;   // relative to the camera
 layout(location = 1) in vec2 aUv;    // 0..1 on the 64x64 skin
 layout(location = 2) in float aShade;
@@ -37,7 +37,7 @@ void main() {
 
 inline constexpr char kFragment[] = R"(// vk: entity.frag
 #version 330 core
-//#relativity
+//#relativity-parts
 in vec2 vUv;
 in float vShade;
 in float vDist;
@@ -51,6 +51,7 @@ uniform vec2 uEnvFog;
 out vec4 frag;
 void main() {
     vec4 c = texture(uSkin, vUv);
+    REL_TEXEL(vUv, textureSize(uSkin, 0));
     if (c.a < 0.1) discard;
     vec3 lit = c.rgb * uTint * vShade;
     lit = mix(vec3(1.0, 0.0, 0.0), lit, 1.0 - 0.3 * uHurt);
@@ -61,12 +62,14 @@ void main() {
         fog = max(fog, clamp((vDist - uFogRange.x) / span1, 0.0, 1.0));
     if (span2 > 0.0)
         fog = max(fog, clamp((vDist - uEnvFog.x) / span2, 0.0, 1.0));
-    frag = vec4(mix(REL_COLOR(lit * uLight), REL_HAZE(uFogColor), fog), 1.0);
+    lit *= uLight;
+    frag = vec4(REL_FOGGED(lit, uFogColor, fog), 1.0);
 }
 )";
 
 struct Vertex {
     float x, y, z, u, v, shade;
+    float mx = 0.0f, my = 0.0f, mz = 0.0f;  // its own velocity over c, times its Lorentz factor (for a body whose parts move on their own while light is slow)
 };
 
 // An affine map p -> M p + t in doubles (the same arithmetic as the inventory preview; mul(a, b) applies b first).
@@ -174,6 +177,18 @@ inline void collect(const EntityPart& part, const Xf& parent, const Xf& toWorld,
         out.insert(out.end(), {v[0], v[1], v[2], v[0], v[2], v[3]});
     }
     for (const EntityPart& child : part.children) collect(child, here, toWorld, parts, out);
+}
+
+// Only where the corners are, four to a face, in the order collect() has them (with every part shown).
+inline void collectCorners(const EntityPart& part, const Xf& parent, const Xf& toWorld, std::vector<V3>& out) {
+    const Xf here = mul(parent, partTransform(part));
+    if (!part.polygons.empty()) {
+        const Xf full = mul(toWorld, here);
+        for (const EntityPolygon& poly : part.polygons) {
+            for (const std::array<float, 5>& v : poly.vertex) out.push_back(apply(full, {v[0] / 16.0, v[1] / 16.0, v[2] / 16.0}));
+        }
+    }
+    for (const EntityPart& child : part.children) collectCorners(child, here, toWorld, out);
 }
 
 }  // namespace falcon::entity_draw

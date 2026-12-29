@@ -144,6 +144,7 @@ public:
     void reset() {
         falling_.clear();
         tnt_.clear();
+        blasts_.clear();
         due_.clear();
         queued_.clear();
         modTickPositions_.clear();
@@ -269,6 +270,20 @@ private:
     std::set<std::array<int, 3>> queued_;
     std::vector<FallingBlock> falling_;
     std::vector<PrimedTnt> tnt_;
+    // A bang on its way out. While light is slow (util/relativity.hpp) it comes to things as fast as light and not all at once.
+    struct Blast {
+        double x, y, z;
+        float radius;
+        bool fire, byTnt;
+        std::vector<std::array<int, 3>> blocks;       // what it takes down, in random order
+        double age = 0.0, gone = -1.0;                // in ticks; how far it has come, in blocks
+        bool playerHit = false;
+        std::set<int> hit;                            // the living things it has come to
+        std::map<int, float> seen;                    // how much of them it could see when it went off
+        float playerSeen = 0.0f;
+    };
+    std::vector<Blast> blasts_;
+    int spreadBlast(Blast& blast, double reach);      // to everything between where it has come to and `reach`; how many blocks went
     int nextId_ = 1;
     int fireBlock_ = -1, soulFireBlock_ = -1;
     int randomTickSpeed_ = 3;

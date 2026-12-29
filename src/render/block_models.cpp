@@ -4,6 +4,9 @@
 #include "falcon/world/chunk.hpp"
 #include "falcon/worldgen/biome.hpp"
 #include "falcon/worldgen/legacy_noise.hpp"
+#include "falcon/render/picture_flow.hpp"
+#include "falcon/util/relativity.hpp"
+#include "falcon/gfx/gl.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -16,6 +19,8 @@ namespace falcon {
 using nlohmann::json;
 
 namespace {
+
+constexpr int kFlowSize = 16;  // pixels of the pictures of what moves
 
 constexpr double kPi = 3.14159265358979323846;
 
@@ -416,6 +421,31 @@ std::uint16_t BlockModels::layerFor(const std::string& texture) const {
             }
         }
         for (const int t : anim.ticks) anim.total += t;
+        // Fire is a picture of what moves itself: gas that rises as it does over any fire, and flickers as the picture shows (only asked for while light is slow, when it shifts the colours).
+        const bool moves = name.find("fire") != std::string::npos && name.find("coral") == std::string::npos && name.find("firefly") == std::string::npos;
+        if (relativity::enabled() && moves && flowCount_.load() < kMostFlows) {
+            for (std::size_t i = 0; i < anim.order.size(); ++i) {
+                const Image &one = anim.frames[static_cast<std::size_t>(anim.order[i])][0], &two = anim.frames[static_cast<std::size_t>(anim.order[(i + 1) % anim.order.size()])][0];
+                const auto flow = pictureFlow(one, two);
+                std::vector<unsigned char> bytes(static_cast<std::size_t>(kFlowSize) * kFlowSize * 4, 128);
+                for (int y = 0; y < kFlowSize; ++y) {
+                    for (int x = 0; x < kFlowSize; ++x) {
+                        const int px = x * one.width / kFlowSize, py = y * one.height / kFlowSize;
+                        const auto pixel = static_cast<std::size_t>(py * one.width + px);
+                        const unsigned char* p = &one.rgba[pixel * 4];
+                        const double rise = flameRise((kFlowSize - y - 0.5) / kFlowSize, std::max({p[0], p[1], p[2]}) / 255.0) * kFlowSize / 20.0;  // (in its pixels a tick)
+                        for (std::size_t k = 0; k < 2; ++k) {                                                                                       // (sixteen to the unit)
+                            const double flicker = static_cast<double>(flow[pixel][k]) * kFlowSize / one.width / anim.ticks[i];
+                            bytes[static_cast<std::size_t>(y * kFlowSize + x) * 4 + k] = static_cast<unsigned char>(std::clamp(128.0 + 16.0 * (flicker - (k == 1 ? rise : 0.0)), 0.0, 255.0));
+                        }
+                    }
+                }
+                anim.flows.push_back(std::move(bytes));
+            }
+            anim.flow = flowCount_.load() + 1;
+            flowLayers_[static_cast<std::size_t>(anim.flow - 1)].store(static_cast<std::uint16_t>(layer + 1));
+            flowCount_.store(anim.flow, std::memory_order_release);
+        }
         animations_.push_back(std::move(anim));
     }
     std::vector<Image> mips = generateMipLevels(std::move(tile), kMipLevels, strategy, alphaBias);
@@ -492,7 +522,27 @@ void BlockModels::animate(double ticks) {
         const std::vector<Image>& frame = a.frames[static_cast<std::size_t>(a.order[shown])];
         array_.setLayer(a.layer, frame[0]);
         array_.setLayerMips(a.layer, frame);
+        if (a.flow == 0) continue;
+        gl::ActiveTexture(gl::TEXTURE0 + relativity::kFlowUnit);  // (its own unit: nothing else is ever bound there)
+        if (flowTexture_ == 0) {
+            gl::GenTextures(1, &flowTexture_);
+            gl::BindTexture(gl::TEXTURE_2D_ARRAY, flowTexture_);
+            gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_MIN_FILTER, static_cast<gl::GLint>(gl::NEAREST));
+            gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_MAG_FILTER, static_cast<gl::GLint>(gl::NEAREST));
+            gl::TexImage3D(gl::TEXTURE_2D_ARRAY, 0, static_cast<gl::GLint>(gl::RGBA8), kFlowSize, kFlowSize, kMostFlows, 0, gl::RGBA, gl::UNSIGNED_BYTE, nullptr);
+        }
+        gl::BindTexture(gl::TEXTURE_2D_ARRAY, flowTexture_);
+        gl::TexSubImage3D(gl::TEXTURE_2D_ARRAY, 0, 0, 0, a.flow - 1, kFlowSize, kFlowSize, 1, gl::RGBA, gl::UNSIGNED_BYTE, a.flows[shown].data());
+        gl::ActiveTexture(gl::TEXTURE0);
     }
+}
+
+int BlockModels::flowOf(int layer) const {
+    const int n = flowCount_.load(std::memory_order_acquire);
+    for (int i = 0; i < n; ++i) {
+        if (flowLayers_[static_cast<std::size_t>(i)].load(std::memory_order_relaxed) == layer + 1) return i + 1;
+    }
+    return 0;
 }
 
 void BlockModels::bindTextures(unsigned unit) const { array_.bind(unit); }

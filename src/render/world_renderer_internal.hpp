@@ -122,7 +122,7 @@ void packMesh(Result& result, SectionMesh&& mesh) {
             const auto face = static_cast<std::uint8_t>(tag < kFaceCount ? tag + 1 : 0);  // (the shader's carried-light lookup)
             for (std::size_t i = 0; i < 4; ++i) {
                 sorted[to + i] = list[q * 4 + i];
-                sorted[to + i].face = face;
+                sorted[to + i].face = static_cast<std::uint8_t>(face | sorted[to + i].unused1);  // (the number of a moving picture over it: relativity.hpp)
                 if (haveIds) sortedIds[to + i] = ids[q * 4 + i];
             }
         }

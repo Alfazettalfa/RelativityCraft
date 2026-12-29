@@ -33,6 +33,25 @@
 // GameSession: drawing the world, the HUD, the debug screen and the loading screen.
 
 namespace falcon {
+namespace {
+
+// Whether anything of a ball of this size, that far from the eyes in the world, can be in the picture of an eye that moves (on the safe side).
+bool inView(const Matrix4f& viewProj, const relativity::Vec& middle, double radius) {
+    const double far = relativity::length(middle);
+    if (far < 3.0 * radius + 1.0) return true;
+    const relativity::Vec p = relativity::apparentPosition(middle, relativity::observer());
+    // It is drawn at its distance in the world, in the direction it is seen in; what is seen redder than it is looks larger by as much.
+    const double drawn = far / std::max(relativity::length(p), 1.0e-9), ball = radius * std::max(1.0, drawn) * 2.0;
+    const auto row = [&](std::size_t r) {
+        const auto at = [&](std::size_t k) { return static_cast<double>(viewProj.m[k * 4 + r]); };
+        return std::array<double, 2>{at(0) * p[0] * drawn + at(1) * p[1] * drawn + at(2) * p[2] * drawn + at(3), ball * std::sqrt(at(0) * at(0) + at(1) * at(1) + at(2) * at(2))};
+    };
+    const auto x = row(0), y = row(1), w = row(3);
+    return w[0] > -w[1] && std::abs(x[0]) < w[0] + w[1] + x[1] && std::abs(y[0]) < w[0] + w[1] + y[1];
+}
+
+}  // namespace
+
 
 // The entity frustum cull for this frame. Every entity gets a conservative bounding sphere (larger than the model, its armour and anything it
 // holds) centred on the pose the frame draws it at; the spheres are tested on the culling worker while the frame thread submits the terrain,
@@ -123,10 +142,11 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
     }
     for (std::size_t mobIndex = 0; mobIndex < mobList.size(); ++mobIndex) {
         std::optional<Mob> seen;
+        MobPast past;
         if (relativity::enabled()) {  // where it was when the light left that arrives now
             relativity::clearSource();
             seen.emplace();
-            if (!mobAsSeen(*mobList[mobIndex], camPos, *seen)) continue;
+            if (!mobAsSeen(*mobList[mobIndex], camPos, *seen, past)) continue;
         }
         const Mob& m = seen ? *seen : *mobList[mobIndex];
         if (!entityCullAllows(mobIndex)) continue;
@@ -137,6 +157,7 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         if (!renderer_.isChunkVisible(cx, cz)) continue;
         const double dx = m.x - camPos[0], dz = m.z - camPos[2];
         if (dx * dx + dz * dz > maxDistSq) continue;
+        if (seen && !inView(viewProj, {dx, m.y + static_cast<double>(m.height) * 0.5 - camPos[1], dz}, static_cast<double>(m.width + m.height) + (dragon ? 12.0 : 0.5))) continue;
         MobPose pose;
         pose.position = {m.xo + (m.x - m.xo) * partialTick_, m.yo + (m.y - m.yo) * partialTick_, m.zo + (m.z - m.zo) * partialTick_};
         if (services_.options.entityShadows) renderer_.addEntityShadow(pose.position[0], pose.position[1], pose.position[2], 0.45);
@@ -179,7 +200,8 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         const ItemStack& held = m.equipment[kMobHand];
         pose.mainHand = held.isEmpty() ? std::string() : held.type().name;
         MobHands mobHands;
-        mobs_->render(viewProj, camPos, m.species->id, pose, mobFogColor, mobFogRange, envFog, held.isEmpty() ? nullptr : &mobHands);
+        if (seen) past.poseAt(past.seen, pose);
+        mobs_->render(viewProj, camPos, m.species->id, pose, mobFogColor, mobFogRange, envFog, held.isEmpty() ? nullptr : &mobHands, seen ? &past : nullptr);
         if (mobHands.valid) hand_.renderItemInHand(renderer_, viewProj, held, mobHands.right, false, sky, block);  // (ItemInHandLayer)
         // A mob that is on fire wears the game's flames (EntityRenderDispatcher draws them for every entity that is burning, whatever set it alight: the sun, lava or a blow).
         if (m.burn > 0 && !m.dead()) {
@@ -199,14 +221,13 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         if (p.kind == Projectile::Kind::Arrow) {
             MobPose pose;
             pose.position = {p.xo + (p.x - p.xo) * partialTick_, p.yo + (p.y - p.yo) * partialTick_, p.zo + (p.z - p.zo) * partialTick_};
-            const double horizontal = std::sqrt(p.vx * p.vx + p.vz * p.vz);
-            pose.bodyYaw = static_cast<float>(std::atan2(p.vx, p.vz) * 180.0 / 3.14159265358979);
-            pose.headPitch = static_cast<float>(std::atan2(p.vy, horizontal) * 180.0 / 3.14159265358979);
+            const std::array<double, 3>& ahead = p.heading;  // (one that is stuck in a block stays the way it flew)
+            pose.bodyYaw = static_cast<float>(std::atan2(ahead[0], ahead[2]) * 180.0 / 3.14159265358979);
+            pose.headPitch = static_cast<float>(std::atan2(ahead[1], std::hypot(ahead[0], ahead[2])) * 180.0 / 3.14159265358979);
             int sky = 15, block = 0;
             renderer_.lightAtWithCarried(static_cast<int>(std::floor(pose.position[0])), static_cast<int>(std::floor(pose.position[1])), static_cast<int>(std::floor(pose.position[2])), sky, block);
             pose.light = entityLightColor(sky, block, effectiveGamma());
-            if (p.stuck > 0) pose.bodyYaw = pose.headPitch = 0.0f;  // (an arrow in a block keeps where it was pointing: the velocity is gone, so it stands up; hide that)
-            if (p.stuck == 0) mobs_->render(viewProj, camPos, p.spectral ? "spectral_arrow" : "arrow", pose, mobFogColor, mobFogRange, envFog);
+            mobs_->render(viewProj, camPos, p.spectral ? "spectral_arrow" : "arrow", pose, mobFogColor, mobFogRange, envFog);
         } else if (p.kind == Projectile::Kind::ShulkerBullet || p.kind == Projectile::Kind::WitherSkull) {
             MobPose pose;
             pose.bodyYaw = static_cast<float>(std::atan2(-p.vx, p.vz) * 180.0 / 3.14159265358979);

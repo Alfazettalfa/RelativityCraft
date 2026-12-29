@@ -121,11 +121,13 @@ void GameOptions::save(OptionsFile& f) const {
     f.set("relativity_invisible", relativityInvisible);
     f.set("relativity_eyes", relativityEyes);
     f.set("relativity_hud", relativityHud);
+    f.set("relativity_real_sky", relativityRealSky);
     f.set("lodsEnabled", lodsEnabled);
     f.set("lodChunkRadius", lodChunkRadius);
     f.set("lodDetail", lodDetail);
     f.set("lodRealRadius", lodRealRadius);
     f.set("zoomReach", zoomReach);
+    f.set("zoomKeyGiven", zoomKeyGiven);
     f.set("lodOverlay", lodOverlay);
     f.set("sky", skyEnabled);
     f.set("sun", sunEnabled);
@@ -268,11 +270,13 @@ void GameOptions::load(const OptionsFile& f) {
     relativityInvisible = std::clamp(f.getDouble("relativity_invisible", relativityInvisible), 0.0, 1.0);
     relativityEyes = std::clamp(f.getDouble("relativity_eyes", relativityEyes), 0.0, 0.5);
     relativityHud = f.getBool("relativity_hud", relativityHud);
+    relativityRealSky = f.getBool("relativity_real_sky", relativityRealSky);
     lodsEnabled = f.getBool("lodsEnabled", lodsEnabled);
     lodChunkRadius = std::clamp(f.getInt("lodChunkRadius", lodChunkRadius), kLodMinChunks, kLodMaxChunks);
     lodDetail = std::clamp(f.getInt("lodDetail", lodDetail), 0, 2);
     lodRealRadius = std::clamp(f.getInt("lodRealRadius", lodRealRadius), 0, 96);
     zoomReach = std::clamp(f.getInt("zoomReach", zoomReach), 10, 60);
+    zoomKeyGiven = f.getBool("zoomKeyGiven", zoomKeyGiven);
     lodOverlay = f.getBool("lodOverlay", lodOverlay);
     skyEnabled = f.getBool("sky", skyEnabled);
     sunEnabled = f.getBool("sun", sunEnabled);

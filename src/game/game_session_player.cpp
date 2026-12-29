@@ -103,6 +103,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
         // (tickHud) fell out of step on a server, which ticks the player while the world loads, and the hand then jumped back and forth whenever it moved.
         const bool lived = advancePlayerClock();  // (what the player's body does goes by the player's own clock)
         ++worldTicks_;
+        letArrive();
         if (relativity::enabled()) {
             renderer_.setSlowClock(static_cast<double>(worldTicks_) / 20.0);
             particles_.setLight(player_.eye(), relativity::speedOfLight() / 20.0);

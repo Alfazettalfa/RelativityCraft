@@ -21,7 +21,7 @@ struct MeshVertex {
     std::int16_t x, y, z, layer;
     std::int16_t u, v;
     std::uint8_t r, g, b, shade;
-    std::uint8_t sky, block, face, unused1;  // face: 1 + the Face the quad lies square to (0: not known)
+    std::uint8_t sky, block, face, unused1;  // face: 1 + the Face the quad lies square to (0: not known). unused1: << 3, which moving picture it has (flowOf); the renderer puts it over the face
 };
 static_assert(sizeof(MeshVertex) == 20);
 inline constexpr int kMeshScale = 1024;

@@ -3,6 +3,7 @@
 #include "falcon/gfx/iris_pipeline.hpp"
 #include "falcon/util/log.hpp"
 #include "world_renderer_internal.hpp"
+#include "falcon/util/real_sky.hpp"
 #include "falcon/util/relativity.hpp"
 
 #include "falcon/assets/image.hpp"
@@ -251,6 +252,8 @@ void main() {
     }
 #endif
     vec4 c = texture(uTex, vec3(vUv, vLayer));
+    REL_TEXEL(vUv, textureSize(uTex, 0).xy);
+    REL_FLOW(vUv, floor(vFace / 8.0), vPos);
 #ifndef NO_ALPHA_TEST
     if (c.a < vAlphaCut) discard;
 #endif
@@ -259,7 +262,8 @@ void main() {
         // The light a face receives is the light of the cell in FRONT of it: step half a block out along the face's normal (known from the
         // mesher, or else from the screen derivatives; turned towards the viewer) and read the volume there.
 #ifdef FLAT_NORMAL
-        vec3 n = vFace > 0.5 ? faceNormal(int(vFace + 0.5) - 1) : normalize(cross(dFdx(vPos), dFdy(vPos)));
+        float facing = mod(vFace, 8.0);
+        vec3 n = facing > 0.5 ? faceNormal(int(facing + 0.5) - 1) : normalize(cross(dFdx(vPos), dFdy(vPos)));
 #else
         vec3 n = normalize(cross(dFdx(vPos), dFdy(vPos)));
 #endif
@@ -269,7 +273,8 @@ void main() {
     // The game's fog is the larger of the render distance's and the medium's (water's: it starts at the eyes and ends 24 to 96 blocks on).
     // (each range is (start, 1 / (end - start)), so a fragment needs two multiplies, not two divisions)
     float fog = max(clamp((vDist - uFogRange.x) * uFogRange.y, 0.0, 1.0), clamp((vDist - uEnvFog.x) * uEnvFog.y, 0.0, 1.0));
-    frag = vec4(mix(REL_COLOR(c.rgb * vTint * lightColor(vLight.x, blockLight)), REL_HAZE(uFogColor), fog), c.a * vFade);
+    vec3 lit = c.rgb * vTint * lightColor(vLight.x, blockLight);
+    frag = vec4(REL_FOGGED(lit, uFogColor, fog), c.a * vFade);
 }
 )";
 
@@ -330,14 +335,16 @@ void main() {
     float t = clamp(d.y, 0.0, 1.0);
     vec3 color = mix(uHorizon, uZenith, sqrt(t));
     // Most pixels are the plain gradient: no stars, no sunrise, and well away from the sun and the moon.
-    if (uStars <= 0.0 && uGlow.a <= 0.0 && abs(dot(d, uSunDir)) < 0.9) {
+    bool real = REL_REAL_SKY;  // the real sky instead of Minecraft's stars (which are drawn one by one after this)
+    if (uStars <= 0.0 && uGlow.a <= 0.0 && abs(dot(d, uSunDir)) < 0.9 && !real) {
         frag = vec4(REL_SKY_COLOR(color, seen), 1.0);
         return;
     }
     float sun = 0.0;  // how much of the light of a sun comes from here: the sun, and the stars
     // The stars turn with the sun round the east-west line.
-    if (uStars > 0.0 && d.y > -0.02) {
-        vec3 dr = vec3(d.x * uAngle.y + d.y * uAngle.x, -d.x * uAngle.x + d.y * uAngle.y, d.z);
+    vec3 dr = vec3(d.x * uAngle.y + d.y * uAngle.x, -d.x * uAngle.x + d.y * uAngle.y, d.z), heaven = vec3(0.0), moon = vec3(0.0);
+    if (real && d.y > -0.02) heaven = REL_HEAVEN(dr, clamp(uStars * 2.0, 0.0, 1.0), seen);
+    if (uStars > 0.0 && d.y > -0.02 && !real) {
         vec3 cell = floor(dr * 160.0);
         float h = hash13(cell);
         if (h > 0.9955) { float star = clamp(uStars * 2.0 * (0.7 + 0.3 * fract(h * 531.0)), 0.0, 1.0); color += vec3(star); sun += 2.16e-5 * star * star; }
@@ -375,11 +382,52 @@ void main() {
             vec2 q = vec2(dot(d, across), dot(d, cross(across, -uSunDir))) * (100.0 / toMoon) / 20.0;
             if (abs(q.x) < 1.0 && abs(q.y) < 1.0) {
                 vec4 t = textureLod(uCelestial, vec2(0.5 - q.x * 0.5, (0.5 - q.y * 0.5 + 1.0 + uMoon) / 9.0), 0.0);
-                color += t.rgb * t.a;
+                moon = t.rgb * t.a;
+                heaven *= 1.0 - smoothstep(0.02, 0.1, max(t.r, max(t.g, t.b)));  // (the picture is black round the moon, and only the moon hides what is behind)
             }
         }
     }
-    frag = vec4(REL_SUN_COLOR(color, sun, seen), 1.0);
+    frag = vec4(REL_SKY_ALL(color, sun, moon, heaven, seen), 1.0);
+}
+)";
+
+// The stars of the real sky (util/real_sky.hpp), each a small round spot: a star is too far to have a size, so its light is all in one place however the sky is squeezed together. Seen with
+// the Doppler factor d it is a black body of d times its temperature that covers d^2 times less of the sky.
+constexpr char kStarVertex[] = R"(#version 330 core
+//#relativity
+layout(location = 0) in vec3 aDirection;  // in the frame of the turning sky
+layout(location = 1) in vec2 aCorner;
+layout(location = 2) in vec2 aLight;      // how bright, and log2(kelvin / 288)
+uniform sampler2D uRelEye;
+uniform mat4 uViewProj;
+uniform vec2 uAngle;
+uniform vec3 uSunDir;
+uniform vec2 uPixel;                      // a pixel of the screen, in its half widths and heights
+uniform float uSize;                      // how many pixels a star is across, half of it
+uniform float uDark;                      // how much the eye is used to the dark, 0..1
+out vec2 vCorner;
+flat out vec3 vStar;
+void main() {
+    vec3 d = vec3(aDirection.x * uAngle.y - aDirection.y * uAngle.x, aDirection.x * uAngle.x + aDirection.y * uAngle.y, aDirection.z);
+    vec4 at = uViewProj * vec4(REL_POSITION(d * 50.0), 1.0);
+    float shift = relStretch(uRelMomentum, uRelGamma, d);
+    vStar = textureLod(uRelEye, vec2(((log2(shift) + aLight.y + 2.0) * 100.0 + 0.5) / 1201.0, 3.5 / 6.0), 0.0).rgb * (aLight.x * uDark / (shift * shift));
+    float bright = max(vStar.r, max(vStar.g, vStar.b));
+    vCorner = aCorner;
+    bool gone = at.w <= 0.0 || bright < 0.002 || d.y < -0.02 || dot(d, uSunDir) < -0.9975;  // (under the horizon, or behind the moon)
+    gl_Position = gone ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(at.xy + aCorner * uPixel * (uSize * (1.0 + 0.32 * log2(1.0 + max(bright - 0.5, 0.0))) * at.w), at.w, at.w);
+}
+)";
+
+constexpr char kStarFragment[] = R"(#version 330 core
+//#relativity
+in vec2 vCorner;
+flat in vec3 vStar;
+out vec4 frag;
+void main() {
+    float r = length(vCorner);
+    if (r > 1.0) discard;
+    frag = vec4(relFit(vStar * (1.0 - r * r), vec3(1.0)), 1.0);
 }
 )";
 
@@ -512,6 +560,99 @@ WorldRenderer::TerrainUniforms WorldRenderer::queryUniforms(const ShaderProgram&
     return u;
 }
 
+// The real sky is worked out beside the game (it takes a second or two) and shown when it is ready.
+bool WorldRenderer::realSkyReady() {
+    if (!realSky_ || !relativity::enabled() || !glApi_) return false;
+    if (starCount_ > 0) return true;
+    if (!heavens_.valid()) heavens_ = std::async(std::launch::async, [] { return std::pair(realsky::milkyWay(640, 320), realsky::stars()); });
+    if (heavens_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
+    const auto [band, stars] = heavens_.get();
+    gl::GenTextures(1, &galaxyTex_);
+    gl::BindTexture(gl::TEXTURE_2D, galaxyTex_);
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, static_cast<gl::GLint>(gl::LINEAR));
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, static_cast<gl::GLint>(gl::LINEAR));
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, static_cast<gl::GLint>(gl::REPEAT));
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, static_cast<gl::GLint>(gl::CLAMP_TO_EDGE));
+    gl::TexImage2D(gl::TEXTURE_2D, 0, static_cast<gl::GLint>(gl::RGBA16F), band.width, band.height, 0, gl::RGBA, gl::FLOAT, band.rgba.data());
+    gl::BindTexture(gl::TEXTURE_2D, 0);
+    struct Corner {
+        float x, y, z, u, v, light, octaves;
+    };
+    std::vector<Corner> corners;
+    corners.reserve(stars.size() * 6);
+    for (const realsky::Star& star : stars) {
+        // (a star of magnitude 1 is as bright as the screen can show; the fainter ones follow, and the eye sees them for the dark around them)
+        const float light = 4.0f * star.light / glowAtRest(static_cast<double>(star.kelvin)), octaves = std::log2(star.kelvin / 288.0f);
+        for (const auto& [u, v] : std::array<std::array<float, 2>, 6>{{{-1, -1}, {1, -1}, {1, 1}, {-1, -1}, {1, 1}, {-1, 1}}}) corners.push_back({star.x, star.y, star.z, u, v, light, octaves});
+    }
+    stars_ = ShaderProgram("stars", kStarVertex, kStarFragment);
+    gl::GenVertexArrays(1, &starVao_);
+    gl::GenBuffers(1, &starVbo_);
+    gl::BindVertexArray(starVao_);
+    gl::BindBuffer(gl::ARRAY_BUFFER, starVbo_);
+    gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(corners.size() * sizeof(Corner)), corners.data(), gl::STATIC_DRAW);
+    gl::EnableVertexAttribArray(0);
+    gl::VertexAttribPointer(0, 3, gl::FLOAT, 0, sizeof(Corner), nullptr);
+    gl::EnableVertexAttribArray(1);
+    gl::VertexAttribPointer(1, 2, gl::FLOAT, 0, sizeof(Corner), reinterpret_cast<const void*>(3 * sizeof(float)));
+    gl::EnableVertexAttribArray(2);
+    gl::VertexAttribPointer(2, 2, gl::FLOAT, 0, sizeof(Corner), reinterpret_cast<const void*>(5 * sizeof(float)));
+    gl::BindVertexArray(0);
+    starCount_ = static_cast<int>(corners.size());
+    return true;
+}
+
+// How bright a black body is to an eye at rest, next to a white wall in the sun: from the table the shaders read.
+float WorldRenderer::glowAtRest(double kelvin) {
+    const std::vector<float>& table = relativity::eyeTable();
+    const auto column = static_cast<std::size_t>(std::clamp((std::log2(kelvin / 288.0) + 2.0) * 100.0, 0.0, static_cast<double>(relativity::kEyeColumns - 1)));
+    const float* rgb = &table[(3 * static_cast<std::size_t>(relativity::kEyeColumns) + column) * 3];
+    return std::max(0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2], 1.0e-20f);
+}
+
+// An eye in the dark that has something bright in view sees less of everything: by how much, for the brightest place of the sky that is in the picture. Far ahead that is the starlight and,
+// from a Doppler factor of some 350 on, the cosmic background, which is as good as nothing at rest and then a thousand times brighter than all the stars.
+float WorldRenderer::eyeAdapted(const std::array<float, 3>& forward, float halfDiagonal, float dark) {
+    const relativity::Vec beta = relativity::observer();
+    const double b = relativity::length(beta);
+    if (b < 1.0e-6) return 1.0f;
+    const double along = (static_cast<double>(forward[0]) * beta[0] + static_cast<double>(forward[1]) * beta[1] + static_cast<double>(forward[2]) * beta[2]) / b;
+    const double off = std::max(0.0, std::acos(std::clamp(along, -1.0, 1.0)) - static_cast<double>(halfDiagonal)), g = relativity::gammaOf(b);
+    const double d = 1.0 / (g * ((1.0 - b) + b * 2.0 * std::pow(std::sin(0.5 * off), 2.0)));  // (of what is seen `off` the way it goes, without the cancelling near light's speed)
+    const double background = std::exp2(24.98 * static_cast<double>(dark)) * static_cast<double>(glowAtRest(realsky::kBackground * d));
+    const double starlight = 0.012 * static_cast<double>(dark) * static_cast<double>(glowAtRest(5000.0 * d)) / static_cast<double>(glowAtRest(5000.0));
+    return static_cast<float>(1.0 / std::max(1.0, 0.6 * (background + starlight)));
+}
+
+// The stars, over the sky that has just been drawn.
+void WorldRenderer::drawStars(const Matrix4f& viewProj, int width, int height, float adapted) {
+    stars_.use();
+    gl::UniformMatrix4fv(stars_.uniform("uViewProj"), 1, 0, viewProj.m.data());
+    gl::Uniform2f(stars_.uniform("uAngle"), skyState_.sinAngle, skyState_.cosAngle);
+    gl::Uniform3f(stars_.uniform("uSunDir"), skyState_.sunDir[0], skyState_.sunDir[1], skyState_.sunDir[2]);
+    gl::Uniform2f(stars_.uniform("uPixel"), 2.0f / static_cast<float>(width), 2.0f / static_cast<float>(height));
+    gl::Uniform1f(stars_.uniform("uSize"), std::max(1.3f, 1.45f * static_cast<float>(height) / 720.0f));
+    gl::Uniform1f(stars_.uniform("uDark"), std::clamp(skyState_.stars * 2.0f, 0.0f, 1.0f) * adapted);
+    gl::Enable(gl::BLEND);
+    gl::BlendFuncSeparate(gl::ONE, gl::ONE, gl::ONE, gl::ONE);
+    gl::BindVertexArray(starVao_);
+    gl::DrawArrays(gl::TRIANGLES, 0, starCount_);
+    gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
+    gl::Disable(gl::BLEND);
+}
+
+void WorldRenderer::ensureSwungProgram() {
+    if (swungReady_) return;
+    swungReady_ = true;
+    const auto marked = [](std::string source) {
+        const std::string marker = "//#relativity\n";
+        return source.replace(source.find(marker), marker.size(), "//#relativity-moved\n");
+    };
+    swung_ = ShaderProgram("swung world", marked(worldShaderSource(kWorldVertexBody)).c_str(), marked(worldShaderSource(kWorldFragmentBody)).c_str());
+    uniSwung_ = queryUniforms(swung_);
+    uSwungMotion_ = swung_.uniform("uRelMotion");
+}
+
 // The world shader without its alpha test, made the first time a frame draws with it: the opaque pass uses it, so the card
 // may keep early-Z there (a shader with a discard loses it, even when the discard can never fire). Measured on a canopy scene,
 // 94 sections: the world pass 4.74 ms with the alpha-tested program, 3.56 ms with this one. A pack's programs replace all of
@@ -579,6 +720,11 @@ WorldRenderer::WorldRenderer(BlockModels& models, std::int64_t seed, TerrainStyl
     skyHorizon_ = sky_.uniform("uHorizon");
     skyZenith_ = sky_.uniform("uZenith");
     skySunDir_ = sky_.uniform("uSunDir");
+    skyReal_ = sky_.uniform("uRealSky");
+    skyGalaxy_ = sky_.uniform("uGalaxy");
+    skyAxes_ = {sky_.uniform("uGalaxyX"), sky_.uniform("uGalaxyY"), sky_.uniform("uGalaxyZ")};
+    skyGalaxyUnit_ = sky_.uniform("uGalaxyUnit");
+    skyAdapted_ = sky_.uniform("uAdapted");
     skyAngle_ = sky_.uniform("uAngle");
     skyStars_ = sky_.uniform("uStars");
     skyGlow_ = sky_.uniform("uGlow");

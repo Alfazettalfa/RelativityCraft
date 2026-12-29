@@ -43,7 +43,7 @@ bool rayEntersBox(const std::array<double, 3>& origin, const std::array<double, 
 }  // namespace
 
 std::optional<BlockHit> raycastBlocks(const Level& level, const std::array<double, 3>& origin, const std::array<double, 3>& direction,
-                                      double reach) {
+                                      double reach, const std::function<Block(int, int, int)>& seen) {
     int cell[3];
     int step[3];
     double tMax[3];
@@ -74,7 +74,7 @@ std::optional<BlockHit> raycastBlocks(const Level& level, const std::array<doubl
             if ((cell[1] < kMinY && step[1] < 0) || (cell[1] >= kMaxY && step[1] > 0)) break;  // left the world
             continue;
         }
-        const Block block = level.block(cell[0], cell[1], cell[2]);
+        const Block block = seen ? seen(cell[0], cell[1], cell[2]) : level.block(cell[0], cell[1], cell[2]);
         const StateInfo& info = blockRegistry().state(block);
         if (info.has(kStateAir) || info.has(kStateLiquid)) continue;
         // Aim at the block's outline, not its cell: a torch is a small post, a slab half a block, a fence its posts and rails. A ray

@@ -65,6 +65,8 @@
 #include "falcon/game/mod_content_apply.hpp"
 #include "falcon/jvm/mod_runtime.hpp"
 #include "falcon/mods/wasm/mod_host.hpp"
+#include "falcon/platform/key_names.hpp"
+#include "falcon/game/key_mappings.hpp"
 
 #include <algorithm>
 #include <array>
@@ -476,6 +478,21 @@ int Client::run() {
     memStage("window + GL context");
     window.setIconFromExecutable();  // the Falcon icon linked into the exe
     memStage("window icon");
+    // The zoom is on Z: on the key that says so on this keyboard, which on a German one is not where it is on an English one. Given once, and only if nothing else is there.
+    if (!gameOptions.zoomKeyGiven) {
+        gameOptions.zoomKeyGiven = true;
+        KeyBindings& bound = gameOptions.keyBindings;
+        const std::size_t zoom = keyMappingIndex("key.zoom");
+        KeyId key = *KeyId::fromOptionName("key.keyboard.z");
+        for (char letter = 'a'; letter <= 'z'; ++letter) {
+            const KeyId there = *KeyId::fromOptionName(std::string("key.keyboard.") + letter);
+            if (layoutKeyName(there.code) == "Z") key = there;
+        }
+        bool taken = !bound.key(zoom).isUnbound();
+        for (std::size_t i = 0; i < totalKeyMappingCount(); ++i) taken = taken || bound.key(i) == key;
+        if (!taken) bound.set(zoom, key);
+        falcon::log::line("zoom key: %s\n", bound.key(zoom).optionName().c_str());
+    }
     // The Graphics API setting: what was chosen, and what the game really draws with (the backend registry says which APIs this build has).
     {
         const std::string& apiNote = window.graphicsApiNote();

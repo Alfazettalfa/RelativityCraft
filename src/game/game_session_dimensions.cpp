@@ -101,6 +101,8 @@ void GameSession::travelTo(int dimension, double x, double y, double z, bool por
     }
     if (dimension == dimension_) return;
     closeOpenMenuForWorldChange();  // (a window that was left open cannot follow to the other dimension)
+    letArrive(true);  // (what is on its way is on its way in the world that is left)
+    blows_.clear();
     stashDimension();
     dimension_ = dimension;
     if (wasm::ModHost* wasmHost = wasmMods()) wasmHost->dimensionChanged(dimension_ == 1 ? "minecraft:the_nether" : dimension_ == 2 ? "minecraft:the_end" : "minecraft:overworld");

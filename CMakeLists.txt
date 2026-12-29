@@ -280,6 +280,8 @@ add_library(falcon_base
     src/util/options_file.cpp
     src/util/log.cpp
     src/util/relativity.cpp
+    src/util/real_sky.cpp
+    src/util/sky_data.cpp
     src/util/base64.cpp
     src/util/server_address.cpp
     src/assets/resource_location.cpp
@@ -574,6 +576,7 @@ add_library(falcon_core
     src/world/water_fog.cpp
     src/world/fluids.cpp
     src/render/block_models.cpp
+    src/render/picture_flow.cpp
     src/render/block_icons.cpp
     src/render/hand_renderer.cpp
     src/render/item_icons.cpp
@@ -724,6 +727,7 @@ add_library(falcon_core
     src/game/game_session_weather.cpp
     src/game/game_session_render.cpp
     src/game/game_session_relativity.cpp
+    src/game/game_session_causality.cpp
     src/game/game_session_displays.cpp
     src/game/game_session_mod_entities.cpp
     src/game/fps_test.cpp

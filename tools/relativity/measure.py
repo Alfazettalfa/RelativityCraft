@@ -37,7 +37,7 @@ for k in range(16):
 EXTREME = (8.5, -45.0, 8.5)
 
 
-AT_ONCE = 2  # games at the same time: more of them only wait for the card, and for each other
+AT_ONCE = int(os.environ.get("GAMES_AT_ONCE", "2"))  # games at the same time: more of them only wait for the card, and for each other
 FLIGHTS = threading.BoundedSemaphore(AT_ONCE)
 
 
@@ -114,8 +114,16 @@ def what_is_there(view, px, py, markers):
     for i, ((x, y, z), _) in enumerate(markers):
         hit = hit_box(view.eye, d, (x, y, z), (x + 1, y + 1, z + 1))
         if hit and hit[0] < best:
-            best, what = hit[0], ("marker", i, hit[1])
+            best, what = hit[0], ("marker", i, hit[1], hit[0])
     return what, d
+
+
+def middle_of_pixel(view, d, box, face, far):
+    """The direction to the middle of the pixel of the block's picture (16 x 16 on a face) that the ray d meets: each is shifted as one."""
+    point = [view.eye[a] + d[a] * far - box[a] for a in range(3)]
+    middle = [point[a] if a == face // 2 else (min(15, max(0, math.floor(point[a] * 16))) + 0.5) / 16 for a in range(3)]
+    way = [box[a] + middle[a] - view.eye[a] for a in range(3)]
+    return [v / norm(way) for v in way]
 
 
 def share(semaphore):  # (at most AT_ONCE games at once, however many processes work out pictures)
@@ -148,7 +156,8 @@ def one_view(task):
             if what[0] == "marker":
                 s = predicted.setdefault(what[1], [0, 0, 0])
                 s[0] += 1; s[1] += x; s[2] += y
-                samples.append((what[1], what[2], view.doppler(d), plain.at(x, y), c.at(x, y), x, y))
+                shift = view.doppler(middle_of_pixel(view, d, markers[what[1]][0], what[2], what[3]))
+                samples.append((what[1], what[2], shift, plain.at(x, y), c.at(x, y), x, y))
             if real != (what[0] == "marker"):
                 wrong += 1
             if real:
@@ -276,15 +285,16 @@ def one_walk(task):
 
 
 def walk(lab):
-    tasks = [(lab, c, e) for e in (0, 45) for c in (100000.0, 20.0, 10.0, 5.0, 3.0)]
+    tasks = [(lab, c, 0) for c in (100000.0, 20.0, 10.0, 6.0, 5.0)]
     with concurrent.futures.ThreadPoolExecutor(5) as pool:
         rows = list(pool.map(one_walk, tasks))
-    print("\nWalking with W held down (no speed cap: pushes add momentum, and gamma does the rest)")
+    print("\nWalking with W held down (pushes add momentum, friction goes by the speed)")
     print(f"{'light':>8} {'push':>8} {'speed':>8} {'theory':>8} {'of c':>7} {'blocks / own s':>15} {'clock ratio':>12} {'gamma':>7}")
     for c, effect, v, own, ratio in rows:
         w = next(r[2] for r in rows if r[0] > 1000 and r[1] == effect)
-        gamma = math.sqrt(1 + (w / c) ** 2)
-        print(f"{c:>8g} {'normal' if not effect else 'huge':>8} {v:>8.4f} {w / gamma:>8.4f} {v / c:>7.4f} {own:>15.4f} {ratio:>12.4f} {gamma:>7.4f}")
+        momentum = w / math.sqrt(1 - (w / c) ** 2)  # friction goes by the speed, so the top speed is Minecraft's own wherever that is slower than light
+        gamma = math.sqrt(1 + (momentum / c) ** 2)
+        print(f"{c:>8g} {'normal' if not effect else 'huge':>8} {v:>8.4f} {momentum / gamma:>8.4f} {v / c:>7.4f} {own:>15.4f} {ratio:>12.4f} {gamma:>7.4f}")
 
 
 def seen_from(eye, start, velocity, elapsed, c):

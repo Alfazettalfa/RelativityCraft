@@ -8,6 +8,7 @@
 #include "falcon/world/enchantments.hpp"
 #include "falcon/world/projectile_rules.hpp"
 #include "falcon/worldgen/random.hpp"
+#include "falcon/util/relativity.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -166,6 +167,7 @@ std::array<float, 3> lightMapColor(int sky, int block, float gamma) {
 
 constexpr char kArmVertex[] = R"(// vk: arm.vert
 #version 330 core
+//#relativity-parts
 layout(location = 0) in vec3 aPos;   // camera space
 layout(location = 1) in vec2 aUv;    // 0..1 on the 64x64 skin
 layout(location = 2) in float aShade;
@@ -177,7 +179,7 @@ out vec2 vUv;
 out float vShade;
 out float vDist;
 void main() {
-    gl_Position = uProj * vec4(aPos, 1.0);
+    gl_Position = uProj * vec4(REL_POSITION(aPos), 1.0);
     vUv = aUv;
     vShade = aShade;
     vDist = length(aPos);
@@ -186,6 +188,7 @@ void main() {
 
 constexpr char kArmFragment[] = R"(// vk: arm.frag
 #version 330 core
+//#relativity-parts
 in vec2 vUv;
 in float vShade;
 in float vDist;
@@ -197,8 +200,9 @@ uniform vec2 uFogRange;
 uniform vec2 uEnvFog;
 void main() {
     vec4 c = texture(uSkin, vUv);
+    REL_TEXEL(vUv, textureSize(uSkin, 0));
     if (c.a < 0.1) discard;
-    frag = vec4(c.rgb * vShade * uLight, 1.0);
+    frag = vec4(REL_COLOR(c.rgb * vShade * uLight), 1.0);
     float fog = max(clamp((vDist - uFogRange.x) / (uFogRange.y - uFogRange.x), 0.0, 1.0),
                     clamp((vDist - uEnvFog.x) / (uEnvFog.y - uEnvFog.x), 0.0, 1.0));
     frag = vec4(mix(frag.rgb, uFogColor, fog), frag.a);
@@ -207,6 +211,7 @@ void main() {
 
 struct ArmVertex {
     float x, y, z, u, v, shade;
+    float mx = 0.0f, my = 0.0f, mz = 0.0f;  // its velocity against the eyes, over c and times its Lorentz factor
 };
 
 // One face of a cuboid of the player model: its four corners (top-left, top-right, bottom-left, bottom-right as seen from
@@ -278,6 +283,10 @@ HandRenderer::HandRenderer(const ResourceManager& resources, BlockModels& models
     gl::VertexAttribPointer(1, 2, gl::FLOAT, 0, sizeof(ArmVertex), reinterpret_cast<const void*>(3 * sizeof(float)));
     gl::EnableVertexAttribArray(2);
     gl::VertexAttribPointer(2, 1, gl::FLOAT, 0, sizeof(ArmVertex), reinterpret_cast<const void*>(5 * sizeof(float)));
+    if (relativity::enabled()) {  // (the shader has no such input without)
+        gl::EnableVertexAttribArray(3);
+        gl::VertexAttribPointer(3, 3, gl::FLOAT, 0, sizeof(ArmVertex), reinterpret_cast<const void*>(6 * sizeof(float)));
+    }
     gl::BindVertexArray(0);
 }
 
@@ -755,17 +764,26 @@ void pushMapQuad(std::vector<ArmVertex>& out, const M4& pose, float half, float 
 }
 }  // namespace
 
-void HandRenderer::drawArm(WorldRenderer& world, const HandFrame& frame, float side, float swing, float equip, float swayX, float swayY, bool sleeveVisible) {
+// The hand is swung in front of eyes that go with it, so all that shifts its colours is the swing. How fast its points move against the eyes comes from where they are a moment
+// before and a moment after: kMoment ticks. As a momentum over m c, like every push in the game.
+constexpr double kMoment = 0.01;
+double perMoment() { return relativity::speedOfLight() > 0.0 ? 20.0 / (2.0 * kMoment * relativity::speedOfLight()) : 0.0; }
+
+void HandRenderer::drawArm(WorldRenderer& world, const HandFrame& frame, float side, float swayX, float swayY, bool sleeveVisible) {
     const double f = side;
-    const double g = std::sqrt(static_cast<double>(swing));
+    const auto armAt = [&](double later) {
+    const double swing = std::clamp(static_cast<double>(swingProgress(frame.partialTick + later, false)), 0.0, 1.0), equip = static_cast<double>(equipProgress(frame.partialTick + later, false));
+    const double g = std::sqrt(swing);
     const double h = -0.3 * std::sin(g * kPi);
     const double i = 0.4 * std::sin(g * kPi * 2.0);
-    const double j = -0.4 * std::sin(static_cast<double>(swing) * kPi);
-    const double k = std::sin(static_cast<double>(swing) * static_cast<double>(swing) * kPi);
+    const double j = -0.4 * std::sin(swing * kPi);
+    const double k = std::sin(swing * swing * kPi);
     const double l = std::sin(g * kPi);
-    const M4 pose = rotX(swayX * 0.1) * rotY(swayY * 0.1) * translate(f * (h + 0.64000005), i - 0.6 + static_cast<double>(equip) * -0.6, j - 0.71999997) *
+    return rotX(swayX * 0.1) * rotY(swayY * 0.1) * translate(f * (h + 0.64000005), i - 0.6 + equip * -0.6, j - 0.71999997) *
                     rotY(f * 45.0) * rotY(f * l * 70.0) * rotZ(f * k * -20.0) * translate(f * -1.0, 3.6, 3.5) * rotZ(f * 120.0) * rotX(200.0) *
                     rotY(f * -135.0) * translate(f * 5.6, 0.0, 0.0);
+    };
+    const M4 pose = armAt(0.0);
 
     // The arm and its sleeve, from the player model: pivot (+-5, 2 or 2.5, 0), arm 4 (3 slim) wide, 12 tall, 4 deep.
     const bool right = side > 0.0f;
@@ -778,7 +796,9 @@ void HandRenderer::drawArm(WorldRenderer& world, const HandFrame& frame, float s
         const auto sleeve = boxFaces(right ? 40 : 48, right ? 32 : 48, bx, -2.0, -2.0, w, 12.0, 4.0, 0.25);
         faces.insert(faces.end(), sleeve.begin(), sleeve.end());
     }
-    const M4 model = pose * translate(px / 16.0, pivotY / 16.0, 0.0);
+    const M4 pivot = translate(px / 16.0, pivotY / 16.0, 0.0), model = pose * pivot;
+    const double speed = perMoment();
+    const M4 before = speed > 0.0 ? armAt(-kMoment) * pivot : model, after = speed > 0.0 ? armAt(kMoment) * pivot : model;
     const std::array<double, 3> l0 = {0.2, 1.0, -0.7}, l1 = {-0.2, 1.0, 0.7};
     const auto norm = [](std::array<double, 3> v) {
         const double len = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
@@ -797,7 +817,10 @@ void HandRenderer::drawArm(WorldRenderer& world, const HandFrame& frame, float s
         const float u0 = static_cast<float>(face.u0 / 64.0), u1 = static_cast<float>(face.u1 / 64.0);
         const float v0 = static_cast<float>(face.v0 / 64.0), v1 = static_cast<float>(face.v1 / 64.0);
         const auto vert = [&](const std::array<double, 3>& p, float u, float v) {
-            return ArmVertex{static_cast<float>(p[0]), static_cast<float>(p[1]), static_cast<float>(p[2]), u, v, shade};
+            const std::array<double, 3>& own = &p == &a ? face.tl : &p == &b ? face.tr : &p == &c ? face.bl : face.br;
+            const auto was = before.point(own[0] / 16.0, own[1] / 16.0, own[2] / 16.0), willBe = after.point(own[0] / 16.0, own[1] / 16.0, own[2] / 16.0);
+            const auto pace = [&](std::size_t k) { return static_cast<float>((willBe[k] - was[k]) * speed); };
+            return ArmVertex{static_cast<float>(p[0]), static_cast<float>(p[1]), static_cast<float>(p[2]), u, v, shade, pace(0), pace(1), pace(2)};
         };
         // Two triangles per face; the arm is drawn with culling off, so the winding does not matter.
         out.push_back(vert(a, u0, v0));
@@ -839,8 +862,6 @@ void HandRenderer::render(WorldRenderer& world, const HandFrame& frame) {
 
 void HandRenderer::drawHand(WorldRenderer& world, const HandFrame& frame, bool other) {
     const ItemStack& stack = other ? shownOffhand_ : shown_;
-    const float swing = swingProgress(frame.partialTick, other);
-    const float equip = equipProgress(frame.partialTick, other);
     const float swayX = frame.pitch - (xBobO_ + (xBob_ - xBobO_) * static_cast<float>(frame.partialTick));
     const float swayY = frame.yaw - (yBobO_ + (yBob_ - yBobO_) * static_cast<float>(frame.partialTick));
     const bool leftHand = other == frame.rightHanded;
@@ -865,7 +886,7 @@ void HandRenderer::drawHand(WorldRenderer& world, const HandFrame& frame, bool o
     gl::Disable(gl::BLEND);
 
     if (stack.isEmpty()) {
-        if (!other) drawArm(world, frame, side, swing, equip, swayX, swayY, frame.sleeve);
+        if (!other) drawArm(world, frame, side, swayX, swayY, frame.sleeve);
         if (frame.preserveDepth) gl::DepthRange(0.0, 1.0);
         return;
     }
@@ -874,20 +895,22 @@ void HandRenderer::drawHand(WorldRenderer& world, const HandFrame& frame, bool o
         return;
     }
     const double s = side;
-    const double sq = std::sqrt(static_cast<double>(swing));
+    const std::string& name = stack.type().name;
+    const auto poseAt = [&](double later) {  // `later`: ticks from now
+    const double swing = std::clamp(static_cast<double>(swingProgress(frame.partialTick + later, other)), 0.0, 1.0), equip = static_cast<double>(equipProgress(frame.partialTick + later, other));
+    const double sq = std::sqrt(swing);
     // renderArmWithItem for an item that is just held: the attack moves it, then applyItemArmTransform and the attack rotation.
-    const double a = -0.4 * std::sin(sq * kPi), b = 0.2 * std::sin(sq * kPi * 2.0), c = -0.2 * std::sin(static_cast<double>(swing) * kPi);
-    const double f1 = std::sin(static_cast<double>(swing) * static_cast<double>(swing) * kPi);
+    const double a = -0.4 * std::sin(sq * kPi), b = 0.2 * std::sin(sq * kPi * 2.0), c = -0.2 * std::sin(swing * kPi);
+    const double f1 = std::sin(swing * swing * kPi);
     const double g1 = std::sin(sq * kPi);
     const M4 sway = rotX(swayX * 0.1) * rotY(swayY * 0.1);
-    const M4 arm = translate(s * 0.56, -0.52 + static_cast<double>(equip) * -0.6, -0.72);
+    const M4 arm = translate(s * 0.56, -0.52 + equip * -0.6, -0.72);
     M4 pose = sway * arm;
-    const std::string& name = stack.type().name;
     if (!properties.usingItem || (name == "crossbow" && stack.charged)) {
         pose = pose * translate(s * a, b, c) * rotY(s * (45.0 + f1 * -20.0)) * rotZ(s * g1 * -20.0) * rotX(g1 * -80.0) * rotY(s * -45.0);
-        if (name == "crossbow" && stack.charged && !other && swing < 0.001f) pose = pose * translate(s * -0.641864, 0.0, 0.0) * rotY(s * 10.0);
+        if (name == "crossbow" && stack.charged && !other && swing < 0.001) pose = pose * translate(s * -0.641864, 0.0, 0.0) * rotY(s * 10.0);
     } else if (stack.type().consumable) {
-        const double remaining = frame.useRemaining;
+        const double remaining = frame.useRemaining - later;
         const double fraction = remaining / static_cast<double>(frame.useDuration);
         const double bob = fraction < 0.8 ? std::abs(std::cos(remaining / 4.0 * kPi) * 0.1) : 0.0;
         const double power = 1.0 - std::pow(fraction, 27.0);
@@ -895,7 +918,7 @@ void HandRenderer::drawHand(WorldRenderer& world, const HandFrame& frame, bool o
     } else if (name == "shield") {
         // ItemUseAnimation.BLOCK uses the base arm transform; shield_blocking.json provides the raised display transform.
     } else if (name == "bow" || name == "crossbow" || name == "trident") {
-        const double elapsed = properties.useDuration;
+        const double elapsed = properties.useDuration + later;
         double pull = elapsed / 20.0;
         if (name == "crossbow") {
             pose = pose * translate(s * -0.4785682, -0.094387, 0.05731531) * rotX(-11.935) * rotY(s * 65.3);
@@ -910,7 +933,9 @@ void HandRenderer::drawHand(WorldRenderer& world, const HandFrame& frame, bool o
         const double wobble = std::sin((elapsed - 0.1) * 1.3) * std::max(0.0, pull - 0.1) * 0.004;
         pose = pose * rotZ(s * -9.785) * translate(0.0, wobble, pull * (name == "trident" ? 0.2 : 0.04)) * scaleBy(1.0, 1.0, 1.0 + pull * 0.2) * rotY(s * -45.0);
     }
-    pose = pose * applyTransform(model.transform, leftHand) * translate(-0.5, -0.5, -0.5);
+    return pose * applyTransform(model.transform, leftHand) * translate(-0.5, -0.5, -0.5);
+    };
+    const M4 pose = poseAt(0.0);
 
     const float aspect = static_cast<float>(frame.width) / static_cast<float>(std::max(1, frame.height));
     // ItemInHandRenderer.renderArmWithItem takes a stack that carries a map_id (a filled map) out of the item's own model and draws
@@ -940,7 +965,16 @@ void HandRenderer::drawHand(WorldRenderer& world, const HandFrame& frame, bool o
         v.sky = static_cast<std::uint8_t>(frame.sky * 17);
         v.block = static_cast<std::uint8_t>(frame.block * 17);
     }
-    world.drawHeld(mvp, pose.toFloat(), handKind(world, frame), vertices, frame.fogColor, frame.fogRange, frame.envFog, model.texture, model.sheet);
+    WorldRenderer::Swung swung;
+    if (relativity::speedOfLight() > 0.0) {
+        const M4 before = poseAt(-kMoment), after = poseAt(kMoment);
+        M4 motion;
+        for (std::size_t i = 0; i < 16; ++i) motion.m[i] = (after.m[i] - before.m[i]) * perMoment();
+        swung.motion = motion.toFloat();
+        swung.view = perspective(70.0f, aspect, 0.05f, 128.0f) * frame.bob;
+    }
+    world.drawHeld(mvp, pose.toFloat(), handKind(world, frame), vertices, frame.fogColor, frame.fogRange, frame.envFog, model.texture, model.sheet,
+                   relativity::speedOfLight() > 0.0 ? &swung : nullptr);
     if (frame.preserveDepth) gl::DepthRange(0.0, 1.0);
 }
 

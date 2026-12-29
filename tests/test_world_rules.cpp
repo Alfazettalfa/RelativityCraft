@@ -17,6 +17,7 @@
 #include "falcon/worldgen/structure_mineshaft.hpp"
 #include "falcon/worldgen/structure_placement.hpp"
 #include "falcon/worldgen/structure_template.hpp"
+#include "falcon/util/relativity.hpp"
 
 #include <algorithm>
 #include <array>
@@ -29,6 +30,7 @@
 #include <memory>
 #include <optional>
 #include <random>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -373,6 +375,217 @@ void test_mining_real(const std::filesystem::path& dataDir, const BlockRegistry&
 }
 
 // Redstone: a lever through dust and a repeater to a lamp, a button's pulse, a door, TNT, a pressure plate and an observer.
+// A little world of redstone with a floor of stone, for the tests of slow light.
+struct RedstoneWorld {
+    const BlockRegistry& blocks;
+    Level level;
+    std::unique_ptr<Redstone> redstone;
+    int primed = 0;
+    std::set<std::array<int, 3>> touched;  // every cell something has been written to
+    explicit RedstoneWorld(const BlockRegistry& registry, int chunks = 3) : blocks(registry) {
+        for (int cx = 0; cx < chunks; ++cx) {
+            for (int cz = 0; cz < 2; ++cz) level.putChunk({cx, cz}, std::make_shared<Chunk>());
+        }
+        const Block stone = blocks.find("stone").value();
+        for (int x = 0; x < chunks * 16; ++x) {
+            for (int z = 0; z < 32; ++z) level.setBlock(x, 60, z, stone);
+        }
+        Redstone::Host host;
+        host.setBlock = [this](int x, int y, int z, Block block) {
+            const Block was = level.block(x, y, z);
+            if (!level.setBlock(x, y, z, block)) return false;
+            touched.insert({x, y, z});
+            redstone->blockChanged(x, y, z, &was);
+            return true;
+        };
+        host.primeTnt = [this](int, int, int) { ++primed; };
+        host.entityInside = [](const Aabb&, bool) { return false; };
+        redstone = std::make_unique<Redstone>(level, host, 5);
+    }
+    void put(int x, int y, int z, const std::string& text) {
+        const auto block = blocks.parse(text);
+        CHECK(block.has_value());
+        const Block was = level.block(x, y, z);
+        if (level.setBlock(x, y, z, block.value_or(Block::Air))) redstone->blockChanged(x, y, z, &was);
+    }
+    [[nodiscard]] std::string get(int x, int y, int z, const char* property) const { return std::string(blocks.get(level.block(x, y, z), property)); }
+    void tick(int n = 1) {
+        for (int i = 0; i < n; ++i) redstone->tick();
+    }
+};
+
+// No signal is faster than light.
+void test_redstone_slow_light(const BlockRegistry& blocks) {
+    namespace rel = relativity;
+    for (const double c : {100.0, 20.0, 5.0}) {
+        rel::setSpeedOfLight(c);
+        const double light = 20.0 / c;  // ticks a block
+        // A lever, fourteen pieces of dust and a lamp: the signal comes to each in its time, on and off.
+        RedstoneWorld w(blocks);
+        w.put(2, 61, 2, "lever[face=floor,facing=east,powered=false]");
+        for (int x = 3; x <= 16; ++x) w.put(x, 61, 2, "redstone_wire");
+        w.put(17, 61, 2, "redstone_lamp");
+        w.tick(200);
+        CHECK(w.get(3, 61, 2, "power") == "0");
+        for (const bool on : {true, false}) {
+            CHECK(w.redstone->use(2, 61, 2));
+            std::array<int, 18> came{};
+            for (int t = 1; t <= static_cast<int>(20 * light) + 20; ++t) {
+                w.tick();
+                for (int x = 3; x <= 17; ++x) {
+                    const bool there = x == 17 ? w.get(17, 61, 2, "lit") == (on ? "true" : "false") : w.get(x, 61, 2, "power") == (on ? std::to_string(18 - x) : "0");
+                    if (there && came[static_cast<std::size_t>(x)] == 0) came[static_cast<std::size_t>(x)] = t;
+                }
+            }
+            for (int x = 3; x <= 17; ++x) {
+                const double way = (x - 2) * light + (x == 17 && !on ? 4.0 : 0.0);  // (a lamp goes out four ticks late)
+                const int t = came[static_cast<std::size_t>(x)];
+                CHECK(t >= way - 1.0e-6 && t <= way + 2.0);
+                if (!(t >= way - 1.0e-6 && t <= way + 2.0)) std::printf("  c %g, %s: block %d after %d ticks, light needs %.1f\n", c, on ? "on" : "off", x - 2, t, way);
+            }
+        }
+        // A piston with eight blocks in front of it: they all move, and none before light could have gone to the last of them.
+        w.put(4, 61, 10, "piston[facing=east,extended=false]");
+        for (int x = 5; x <= 12; ++x) w.put(x, 61, 10, "stone");
+        w.put(3, 61, 10, "lever[face=floor,facing=east,powered=false]");
+        w.tick(5 + static_cast<int>(3 * light));
+        CHECK(w.redstone->use(3, 61, 10));
+        int moved = 0;
+        for (int t = 1; t < 400 && moved == 0; ++t) {
+            w.tick();
+            if (!blocks.isAir(w.level.block(13, 61, 10))) moved = t;
+        }
+        CHECK(moved >= 9 * light && moved <= 20 * light + 5);
+        CHECK(w.get(4, 61, 10, "extended") == "true" && blocks.type(w.level.block(5, 61, 10)).name == "piston_head");
+        // Two hooks with twenty pieces of string: they are a line once light has told each of the other.
+        w.put(2, 61, 20, "stone"), w.put(25, 61, 20, "stone");
+        w.put(3, 61, 20, "tripwire_hook[facing=east,attached=false,powered=false]"), w.put(24, 61, 20, "tripwire_hook[facing=west,attached=false,powered=false]");
+        for (int x = 4; x <= 23; ++x) w.put(x, 61, 20, "tripwire[attached=false,disarmed=false,east=true,north=false,powered=false,south=false,west=true]");
+        w.tick(static_cast<int>(80 * light) + 20);
+        CHECK(w.get(3, 61, 20, "attached") == "true" && w.get(24, 61, 20, "attached") == "true" && w.get(12, 61, 20, "attached") == "true");
+        w.put(20, 61, 20, "air");
+        int near = 0, far = 0;
+        for (int t = 1; t < 200; ++t) {
+            w.tick();
+            if (near == 0 && w.get(24, 61, 20, "attached") == "false") near = t;
+            if (far == 0 && w.get(3, 61, 20, "attached") == "false") far = t;
+        }
+        CHECK(near >= 4 * light - 1.0e-6 && near <= 4 * light + 2 && far >= 17 * light - 1.0e-6 && far <= 17 * light + 2);
+    }
+
+    // (No pistons among them: a piston moves its row of blocks as one stiff piece, so the far end is felt at the near one at once.)
+    // Two worlds of the same random parts, and a lever thrown in one of them: whatever then differs is no further from the lever than light has come.
+    static const char* const kParts[] = {"redstone_wire", "redstone_wire", "redstone_wire", "redstone_wire", "redstone_lamp", "repeater[facing=west,delay=1]", "repeater[facing=east,delay=2]", "repeater[facing=north,delay=1]",
+                                         "repeater[facing=south,delay=1]", "comparator[facing=west]", "comparator[facing=south,mode=subtract]", "redstone_torch", "observer[facing=east]", "observer[facing=north]", "powered_rail[shape=east_west]",
+                                         "powered_rail[shape=north_south]", "stone", "stone", "oak_door[half=lower]", "note_block", "dispenser[facing=up]",
+                                         "tripwire", "tripwire_hook[facing=east]", "target", "redstone_block", "tnt", "copper_bulb", "air", "air", "air"};
+    long long differed = 0, reached = 0;  // (blocks and ticks; and the worlds in which the lever is felt ten blocks off)
+    for (int seed = 0; seed < 24; ++seed) {
+        const double c = std::array<double, 4>{60.0, 20.0, 10.0, 4.0}[static_cast<std::size_t>(seed % 4)], light = 20.0 / c;
+        rel::setSpeedOfLight(c);
+        RedstoneWorld a(blocks, 2), b(blocks, 2);
+        std::mt19937 random(static_cast<unsigned>(seed + 1));
+        for (int i = 0; i < 1500; ++i) {
+            const int x = 2 + static_cast<int>(random() % 28), z = 2 + static_cast<int>(random() % 28), y = 61 + static_cast<int>(random() % 7) / 6;
+            const char* part = y == 61 && random() % 5 != 0 ? "redstone_wire" : kParts[random() % std::size(kParts)];
+            a.put(x, y, z, part), b.put(x, y, z, part);
+        }
+        a.put(16, 61, 16, "lever[face=floor,facing=east,powered=false]"), b.put(16, 61, 16, "lever[face=floor,facing=east,powered=false]");
+        a.tick(60), b.tick(60);
+        if (blocks.type(a.level.block(16, 61, 16)).name != "lever") continue;  // (a piston has pushed it off)
+        a.touched.clear(), b.touched.clear();
+        CHECK(a.redstone->use(16, 61, 16));
+        double furthest = 0.0;
+        for (int t = 1; t <= 60; ++t) {
+            a.tick(), b.tick();
+            std::set<std::array<int, 3>> cells = a.touched;
+            cells.insert(b.touched.begin(), b.touched.end());
+            for (const auto& [x, y, z] : cells) {
+                if (a.level.block(x, y, z) == b.level.block(x, y, z)) continue;
+                ++differed;
+                const double far = std::sqrt((x - 16) * (x - 16) + (y - 61) * (y - 61) + (z - 16) * (z - 16));
+                furthest = std::max(furthest, far);
+                if (far * light > t + 1.0e-6) {
+                    CHECK(false);
+                    std::printf("  world %d, c %g: %s at %.2f blocks differs after %d ticks, light needs %.1f\n", seed, c, blocks.type(a.level.block(x, y, z)).name.c_str(), far, t, far * light);
+                    t = 1000;
+                    break;
+                }
+            }
+        }
+        reached += furthest >= 10.0 ? 1 : 0;
+    }
+    CHECK(differed > 20000 && reached >= 4);  // (and the lever does something)
+    if (differed <= 20000 || reached < 4) std::printf("  %lld differences, %lld worlds\n", differed, reached);
+
+    // What is on its way arrives before the world is left, and the end is that of a world without slow light.
+    std::array<std::string, 3> ends;
+    for (std::size_t way = 0; way < 3; ++way) {
+        rel::setSpeedOfLight(way == 0 ? 0.0 : 5.0);
+        RedstoneWorld w(blocks);
+        std::mt19937 random(77);
+        w.put(2, 61, 2, "lever[face=floor,facing=east,powered=false]");
+        for (int i = 0; i < 260; ++i) w.put(3 + static_cast<int>(random() % 14), 61, 1 + static_cast<int>(random() % 14), random() % 6 == 0 ? "redstone_lamp" : "redstone_wire");
+        w.tick(200);
+        CHECK(w.redstone->use(2, 61, 2));
+        w.tick(way == 2 ? 3 : 400);
+        if (way == 2) w.redstone->settle(), w.tick(6);
+        for (int x = 1; x < 20; ++x) {
+            for (int z = 0; z < 16; ++z) ends[way] += w.get(x, 61, z, "power") + w.get(x, 61, z, "lit") + ' ';  // (a lone piece of dust is a dot or a cross by what was beside it before)
+        }
+    }
+    CHECK(ends[0] == ends[1] && ends[0] == ends[2]);
+    rel::setSpeedOfLight(0.0);
+}
+
+// A bang takes down the same blocks however slow light is, each when light has come to it, and hurts nobody before.
+void test_blast_slow_light(const std::filesystem::path& dataDir, const BlockRegistry& blocks) {
+    std::string error;
+    const auto behaviours = BlockBehaviours::loadFromGameData(dataDir, blocks, error);
+    CHECK(behaviours != nullptr);
+    if (!behaviours) return;
+    std::set<std::array<int, 3>> crater;
+    float harm = 0.0f;
+    for (const double c : {0.0, 20.0, 4.0}) {
+        relativity::setSpeedOfLight(c);
+        Level level;
+        level.putChunk({0, 0}, std::make_shared<Chunk>());
+        const Block dirt = blocks.find("dirt").value();
+        for (int x = 0; x < 16; ++x) {
+            for (int z = 0; z < 16; ++z) {
+                for (int y = 55; y < 61; ++y) level.setBlock(x, y, z, dirt);
+            }
+        }
+        ItemEntities items;
+        std::map<std::array<int, 3>, int> gone;
+        int now = 0, hurtAt = -1;
+        float hurt = 0.0f;
+        BlockPhysics::Host host;
+        host.setBlock = [&](int x, int y, int z, Block b) {
+            if (blocks.isAir(b)) gone[{x, y, z}] = now;
+            return level.setBlock(x, y, z, b);
+        };
+        host.player = [] { return PhysicsPlayer{Aabb{8, 90, 8, 8.6, 91.8, 8.6}, 91.6, false}; };
+        host.entities = [] { return std::vector<PhysicsEntity>{{7, Aabb{13.0, 61.0, 8.2, 13.6, 62.8, 8.8}, 62.6}}; };
+        host.hurtEntity = [&](int, float amount, double, double, double) { hurtAt = now, hurt += amount; };
+        BlockPhysics physics(level, behaviours, items, host, 77);
+        physics.explode(8.5, 61.2, 8.5, 4.0f);
+        for (now = 1; now < 80; ++now) physics.tick();
+        std::set<std::array<int, 3>> taken;
+        const double light = c > 0.0 ? 20.0 / c : 0.0;
+        for (const auto& [at, when] : gone) {
+            taken.insert(at);
+            const double way = std::hypot(at[0] + 0.5 - 8.5, at[1] + 0.5 - 61.2, at[2] + 0.5 - 8.5) * light;
+            CHECK(when >= way - 1.0e-6 && when <= way + 1.0);
+        }
+        const double toHim = std::hypot(13.3 - 8.5, 0.2) * light;
+        CHECK(hurt > 0.0f && hurtAt >= toHim - 1.0e-6 && hurtAt <= toHim + 1.0);
+        if (c == 0.0) crater = taken, harm = hurt;
+        CHECK(crater.size() > 20 && taken == crater && std::abs(hurt - harm) < 1.0e-3f);
+    }
+    relativity::setSpeedOfLight(0.0);
+}
+
 void test_redstone_real(const BlockRegistry& blocks) {
     Level level;
     level.putChunk({0, 0}, std::make_shared<Chunk>());
@@ -1872,6 +2085,8 @@ int main() {
     test_block_physics_real(dataDir, *blocks);
     test_commands_real(dataDir, *blocks);
     test_redstone_real(*blocks);
+    test_redstone_slow_light(*blocks);
+    test_blast_slow_light(dataDir, *blocks);
     test_redstone_machines_real(*blocks);
     test_redstone_sensors_real(*blocks);
     test_redstone_wiring_real(*blocks);

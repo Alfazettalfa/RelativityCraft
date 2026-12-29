@@ -1,4 +1,5 @@
 #include "falcon/world/minecart.hpp"
+#include "falcon/util/relativity.hpp"
 
 #include "player_internal.hpp"  // mthFloor, collideAabb, aabbCollides
 
@@ -268,14 +269,15 @@ std::array<double, 3> MinecartBody::seat() const { return {x, y + kRiderHeight, 
 
 // Entity.move(SELF) for the cart's box: what it is allowed to move by, and the speed it loses against a wall.
 void MinecartBody::move(const Level& level) {
-    const std::array<double, 3> allowed = collideAabb(level, boundingBox(), vx, vy, vz);
+    const relativity::Vec way = relativity::wayOfTick(vx, vy, vz, onGround);
+    const std::array<double, 3> allowed = collideAabb(level, boundingBox(), way[0], way[1], way[2]);
     if (std::abs(allowed[0]) + std::abs(allowed[1]) + std::abs(allowed[2]) > 1.0E-7) {
         x += allowed[0];
         y += allowed[1];
         z += allowed[2];
     }
-    const bool blockedX = std::abs(allowed[0] - vx) > 1.0E-7, blockedZ = std::abs(allowed[2] - vz) > 1.0E-7;
-    const bool vertical = std::abs(allowed[1] - vy) > 1.0E-7;
+    const bool blockedX = std::abs(allowed[0] - way[0]) > 1.0E-7, blockedZ = std::abs(allowed[2] - way[2]) > 1.0E-7;
+    const bool vertical = std::abs(allowed[1] - way[1]) > 1.0E-7;
     horizontalCollision = blockedX || blockedZ;
     if (blockedX) vx = 0.0;
     if (blockedZ) vz = 0.0;

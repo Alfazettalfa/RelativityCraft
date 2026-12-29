@@ -446,3 +446,10 @@ This library is distributed in the hope that it will be useful,
 but WITHOUT ANY WARRANTY; without even the implied warranty of
 MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
 Lesser General Public License for more details.
+
+----------------------------------------------------------------------------------------------------
+Measurements in src/util/sky_data.cpp (made by tools/relativity/make_sky.py)
+
+The sunlight: TSIS-1 Hybrid Solar Reference Spectrum, Coddington et al. 2021 (doi:10.1029/2020GL091709), from the LASP Interactive Solar Irradiance Datacenter; NASA and NOAA.
+The moon's reflectance: Apollo 16 soil 62231, RELAB at Brown University, from the NASA Planetary Data System, Geosciences Node.
+The stars: Bright Star Catalogue, 5th revised edition, Hoffleit and Warren 1991, Yale University Observatory / Astronomical Data Center.

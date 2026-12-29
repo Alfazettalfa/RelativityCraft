@@ -2,6 +2,7 @@
 
 #include "falcon/world/dispenser.hpp"
 #include "falcon/world/minecart.hpp"
+#include "falcon/util/relativity.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -384,8 +385,7 @@ int Redstone::emitted(Block b, int x, int y, int z, int dir, bool direct) const 
             // pos.relative(FACING)), so the output leaves on the opposite face, where the reading block's `dir` is FACING itself.
             const int f = faceOf(b);
             if (f < 0 || dir != f) return 0;
-            const auto it = comparatorOut_.find(std::array<int, 3>{x, y, z});
-            return it == comparatorOut_.end() ? 0 : it->second;
+            return storedComparator(x, y, z);
         }
         case kTripwireHook:
             // TripWireHookBlock: a hook on a whole line gives fifteen to every neighbour, and fifteen as its one strong signal towards the
@@ -839,6 +839,14 @@ int Redstone::comparatorOutput(int x, int y, int z, Block b) const {
 }
 
 int Redstone::storedComparator(int x, int y, int z) const {
+    if (viewing_) {  // (what it gave when its light left)
+        if (const auto found = comparatorPast_.find({x, y, z}); found != comparatorPast_.end()) {
+            const double then = now_ - apart(viewer_, {x, y, z}) * light_ + 1.0e-6;
+            for (const auto& [until, gave] : found->second) {
+                if (until > then) return gave;
+            }
+        }
+    }
     const auto it = comparatorOut_.find(std::array<int, 3>{x, y, z});
     return it == comparatorOut_.end() ? 0 : it->second;
 }
@@ -899,6 +907,16 @@ void Redstone::tripwireCheck(int x, int y, int z) {
 // TripWireBlock.updateSource: the string at (x, y, z) has changed, so the hook at either end of its line (the game only looks south and west,
 // because those are the two ends a changed string can be at) works the line out again.
 void Redstone::tripwireSource(int x, int y, int z, Block source) {
+    if (light_ > 0.0) {  // the hooks at both ends hear of it as fast as light goes along the string
+        for (const int d : kHorizontal) {
+            for (int i = 1; i < 42; ++i) {
+                const Block t = level_.block(x + kDx[d] * i, y, z + kDz[d] * i);
+                if (kindOf(t) == kTripwireHook) lookAt({x + kDx[d] * i, y, z + kDz[d] * i}, now_ + i * light_);
+                if (kindOf(t) != kTripwire) break;
+            }
+        }
+        return;
+    }
     for (const int d : {kS, kW}) {
         for (int i = 1; i < 42; ++i) {
             const int tx = x + kDx[d] * i, tz = z + kDz[d] * i;
@@ -976,11 +994,23 @@ void Redstone::hookState(int hx, int hy, int hz, int wireSource, Block source) {
     // (a write of the state a block already has would come back here for ever: the block change that follows it looks every hook up again,
     // and this hook while it is still working its line out -- so the click is decided on what that block actually held)
     const auto writeAndClick = [&](int wx, int wy, int wz, Block want) {
-        const Block have = block(wx, wy, wz);
+        const Block have = level_.block(wx, wy, wz);
         if (have == want) return;
         host_.setBlock(wx, wy, wz, want);
         hookSound(wx, wy, wz, attached, powered, isTrue(have, "attached"), isTrue(have, "powered"));
     };
+    if (light_ > 0.0) {
+        // (Each hook works the line out for itself. This one tells the other and the strings between them what it has become.)
+        const Block want = registry_.with(next, "facing", kFaceName[facing]);
+        if (level_.block(hx, hy, hz) == want) return;
+        writeAndClick(hx, hy, hz, want);
+        for (int i = 1; i < 42; ++i) {
+            const Cell at = {hx + kDx[facing] * i, hy, hz + kDz[facing] * i};
+            if (i == wireDist) lookAt(at, now_ + i * light_);
+            if (isString[static_cast<std::size_t>(i)] && wasAttached != attached) strings_.emplace(now_ + i * light_, at, attached);
+        }
+        return;
+    }
     if (wireDist > 0) {
         const int ox = hx + kDx[facing] * wireDist, oz = hz + kDz[facing] * wireDist;
         writeAndClick(ox, hy, oz, registry_.with(next, "facing", kFaceName[opp(facing)]));
@@ -1161,7 +1191,7 @@ void Redstone::vibrate(int x, int y, int z, int frequency) {
         // (isOccluded: a wool block on the line between the two blocks, tested from the event's own middle)
         if (vibrationOccluded(x, y, z, p[0], p[1], p[2])) continue;
         const int power = std::max(1, 15 - static_cast<int>(std::floor(15.0 / radius * distance)));
-        const long long travel = std::max<long long>(1, static_cast<long long>(std::floor(distance)));
+        const long long travel = std::max({1LL, static_cast<long long>(std::floor(distance)), static_cast<long long>(std::ceil(distance * light_))});  // (a block a tick, or as fast as light)
         sensorFlight_[p] = Vibration{time_ + travel, power, frequency};
     }
 }
@@ -1207,8 +1237,202 @@ void Redstone::enqueue(int x, int y, int z) {
     if (queued_.insert(pos).second) queue_.push_back(pos);
 }
 
+// ---- while light is slow ----
+
+double Redstone::apart(const Cell& a, const Cell& b) {
+    const double x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
+    return std::sqrt(x * x + y * y + z * z);
+}
+
+Block Redstone::blockAsSeen(int x, int y, int z) const {
+    const auto found = past_.find({x, y, z});
+    if (found == past_.end()) return level_.block(x, y, z);
+    const double then = now_ - apart(viewer_, {x, y, z}) * light_ + 1.0e-6;
+    for (const Was& was : found->second) {
+        if (was.until > then) return was.block;
+    }
+    return level_.block(x, y, z);
+}
+
+void Redstone::lookAt(const Cell& pos, double when) {
+    if (pos[1] < kMinY || pos[1] >= kMaxY || looks_.size() >= kMaxQueued) return;
+    looks_.emplace(std::ceil(when * 1024.0 - 1.0e-6) / 1024.0, pos);  // (sums of the same way in another order are the same moment)
+}
+
+void Redstone::followLight() {
+    const double light = relativity::enabled() ? 20.0 / relativity::speedOfLight() : 0.0;
+    if (light == light_) return;
+    if (light == 0.0) {
+        settle();
+    } else {
+        for (const Cell& pos : queue_) lookAt(pos, static_cast<double>(time_));
+        queue_.clear();
+        queued_.clear();
+    }
+    light_ = light;
+}
+
+void Redstone::settle() {
+    if (light_ == 0.0) return;
+    light_ = 0.0;
+    past_.clear();
+    comparatorPast_.clear();
+    for (const auto& [when, pos, tight] : strings_) {
+        const Block b = level_.block(pos[0], pos[1], pos[2]);
+        if (kindOf(b) == kTripwire && isTrue(b, "attached") != tight) host_.setBlock(pos[0], pos[1], pos[2], registry_.with(b, "attached", tight ? "true" : "false"));
+    }
+    strings_.clear();
+    for (const auto& [when, pos] : looks_) enqueue(pos[0], pos[1], pos[2]);
+    looks_.clear();
+    given_.clear();
+    process();
+}
+
+void Redstone::forget() {
+    const double old = static_cast<double>(time_) - 50.0 * light_ - 2.0;  // (nothing here looks further than along a tripwire, 42 blocks)
+    std::erase_if(past_, [old](auto& entry) {
+        while (!entry.second.empty() && entry.second.front().until < old) entry.second.pop_front();
+        return entry.second.empty();
+    });
+    std::erase_if(comparatorPast_, [old](auto& entry) {
+        while (!entry.second.empty() && entry.second.front().first < old) entry.second.pop_front();
+        return entry.second.empty();
+    });
+    for (auto& [wire, given] : given_) {
+        std::size_t gone = 0;
+        while (gone + 1 < given.size() && given[gone + 1].first < old) ++gone;
+        given.erase(given.begin(), given.begin() + static_cast<std::ptrdiff_t>(gone));
+    }
+    std::erase_if(given_, [&](const auto& entry) {
+        const Cell& at = entry.first;
+        return entry.second.size() == 1 && kindOf(level_.block(at[0], at[1], at[2])) != kWire;
+    });
+}
+
+// The wires whose power the wire there takes from (RedStoneWireBlock.calculateTargetStrength): beside it, and one up or down past a corner.
+template <class Read>
+void Redstone::wiresReadBy(const Cell& wire, Read&& read) const {
+    const auto [x, y, z] = wire;
+    const auto ask = [&](int px, int py, int pz, Block there) {
+        if (kindOf(there) == kWire) read(Cell{px, py, pz});
+    };
+    const bool aboveBlocks = conductor(block(x, y + 1, z));
+    for (const int d : kHorizontal) {
+        const int nx = x + kDx[d], nz = z + kDz[d];
+        const Block side = block(nx, y, nz);
+        ask(nx, y, nz, side);
+        if (conductor(side)) {
+            if (!aboveBlocks) ask(nx, y + 1, nz, block(nx, y + 1, nz));
+        } else {
+            ask(nx, y - 1, nz, block(nx, y - 1, nz));
+        }
+    }
+}
+
+template <class Next, class Come>
+void Redstone::alongDust(const Cell& start, Next&& next, Come&& come) {
+    constexpr int kFar = 14, kSide = 2 * kFar + 1;
+    if (walked_.empty()) walked_.assign(static_cast<std::size_t>(kSide) * kSide * kSide, 0);
+    if (++walk_ == 0) {
+        std::fill(walked_.begin(), walked_.end(), 0u);
+        walk_ = 1;
+    }
+    const auto first = [&](const Cell& c) {
+        std::uint32_t& mark = walked_[static_cast<std::size_t>(((c[1] - start[1] + kFar) * kSide + c[2] - start[2] + kFar) * kSide + c[0] - start[0] + kFar)];
+        return std::exchange(mark, walk_) != walk_;
+    };
+    first(start);
+    std::vector<std::pair<Cell, double>> front = {{start, 0.0}}, after;
+    for (int step = 1; step <= kFar && !front.empty(); ++step) {
+        after.clear();
+        for (const auto& [from, gone] : front) {
+            next(from, [&, from = from, gone = gone](const Cell& to) {
+                if (first(to)) after.emplace_back(to, gone + (to[1] == from[1] ? 1.0 : 1.4142135623730951));
+            });
+        }
+        for (const auto& [to, way] : after) {
+            if (!come(to, step, way)) return;
+        }
+        std::swap(front, after);
+    }
+}
+
+int Redstone::giveNow(int x, int y, int z) const {
+    wiresGivePower_ = false;
+    const int given = bestNeighborSignal(x, y, z);
+    wiresGivePower_ = true;
+    return given;
+}
+
+int Redstone::givenToWire(const Cell& wire, double when) {
+    std::vector<std::pair<double, int>>& given = given_[wire];
+    if (given.empty()) given.emplace_back(-1.0e18, giveNow(wire[0], wire[1], wire[2]));  // (not looked at yet: it has been as it is)
+    int power = given.front().second;
+    for (const auto& [since, much] : given) {
+        if (since <= when + 1.0e-3) power = much;
+    }
+    return power;
+}
+
+void Redstone::lookAtWire(int x, int y, int z, Block b) {
+    const Cell here = {x, y, z};
+    const int before = givenToWire(here, now_), given = giveNow(x, y, z);
+    if (given != before) {
+        given_[here].emplace_back(now_, given);
+        // The dust looks at itself again as the signal comes by.
+        alongDust(
+            here,
+            [&](const Cell& from, const auto& go) {
+                for (const int d : kHorizontal) {
+                    for (int up = -1; up <= 1; ++up) {
+                        const Cell to = {from[0] + kDx[d], from[1] + up, from[2] + kDz[d]};
+                        if (kindOf(level_.block(to[0], to[1], to[2])) == kWire) go(to);
+                    }
+                }
+            },
+            [&](const Cell& to, int, double way) {
+                lookAt(to, now_ + way * light_);
+                return true;
+            });
+    }
+    int power = given;
+    alongDust(
+        here, [&](const Cell& from, const auto& go) { wiresReadBy(from, go); },
+        [&](const Cell& to, int step, double way) {
+            power = std::max(power, givenToWire(to, now_ - way * light_) - step);
+            return power < 15 - step;  // (nothing as far off as this, or further, can give more)
+        });
+    const Block shaped = wireState(x, y, z, b), next = registry_.with(shaped, "power", std::to_string(power));
+    if (next == b) return;
+    applyingWire_ = registry_.with(b, "power", std::to_string(power)) == next;  // (only its power: that is nothing to the other wires, which have it from the source)
+    applyingAt_ = here;
+    host_.setBlock(x, y, z, next);
+    applyingWire_ = false;
+}
+
 void Redstone::process() {
     if (processing_) return;
+    if (light_ > 0.0) {
+        processing_ = true;
+        const BatchScope batch(host_.beginBatch, host_.endBatch);
+        int budget = 40000;
+        while (!looks_.empty() && looks_.begin()->first <= static_cast<double>(time_) && budget-- > 0) {
+            const auto [when, pos] = *looks_.begin();
+            looks_.erase(looks_.begin());
+            as(pos, when, [&, pos = pos] {
+                // (Something else has come to stand there since: that has a look of its own.)
+                if (level_.isLoaded(pos[0], pos[2]) && level_.block(pos[0], pos[1], pos[2]) == block(pos[0], pos[1], pos[2])) evaluate(pos[0], pos[1], pos[2]);
+            });
+        }
+        while (!strings_.empty() && std::get<0>(*strings_.begin()) <= static_cast<double>(time_)) {
+            const auto [when, pos, tight] = *strings_.begin();
+            strings_.erase(strings_.begin());
+            const Block b = level_.block(pos[0], pos[1], pos[2]);
+            if (kindOf(b) == kTripwire && isTrue(b, "attached") != tight) host_.setBlock(pos[0], pos[1], pos[2], registry_.with(b, "attached", tight ? "true" : "false"));
+        }
+        processing_ = false;
+        return;
+    }
     processing_ = true;
     // Every block this pass changes is remeshed once, at the end, not once per change; and no wire network is "worked out" from an earlier pass.
     const BatchScope batch(host_.beginBatch, host_.endBatch);
@@ -1232,6 +1456,22 @@ void Redstone::process() {
 void Redstone::enqueueAround(int x, int y, int z) {
     // What is near looks at itself again: the block, its neighbours, and theirs (a powered solid block gives its power to the blocks
     // next to it).
+    if (light_ > 0.0) {
+        const Cell here = {x, y, z};
+        const bool dust = applyingWire_ && applyingAt_ == here;
+        const auto tell = [&](const Cell& to) {
+            if (!dust || kindOf(level_.block(to[0], to[1], to[2])) != kWire) lookAt(to, now_ + apart(here, to) * light_);
+        };
+        tell(here);
+        for (int d = 0; d < 6; ++d) {
+            const Cell beside = {x + kDx[d], y + kDy[d], z + kDz[d]};
+            tell(beside);
+            for (int e = 0; e < 6; ++e) {
+                if (e != opp(d)) tell({beside[0] + kDx[e], beside[1] + kDy[e], beside[2] + kDz[e]});
+            }
+        }
+        return;
+    }
     enqueue(x, y, z);
     for (int d = 0; d < 6; ++d) {
         enqueue(x + kDx[d], y + kDy[d], z + kDz[d]);
@@ -1270,6 +1510,29 @@ void Redstone::invalidateWires(int x, int y, int z) {
 }
 
 void Redstone::blockChanged(int x, int y, int z, const Block* previous) {
+    followLight();
+    if (light_ > 0.0) {
+        if (!processing_ && !viewing_) now_ = static_cast<double>(time_);
+        const Cell here = {x, y, z};
+        if (previous != nullptr && *previous != level_.block(x, y, z)) {
+            std::deque<Was>& was = past_[here];
+            if (was.empty() || was.back().until < now_ - 1.0e-9) was.push_back({now_, *previous});  // (of several changes at one moment, light tells of the first and the last)
+        }
+        // A wire that is put down had nothing given to it before; one that is taken away gives nothing on.
+        const bool wire = kindOf(level_.block(x, y, z)) == kWire;
+        if (wire && given_.count(here) == 0) given_[here] = {{-1.0e18, 0}};
+        if (!wire && previous != nullptr && kindOf(*previous) == kWire) {
+            given_[here].emplace_back(now_, 0);
+            for (int dx = -14; dx <= 14; ++dx) {  // (the dust beyond may have lost its way to the source)
+                for (int dz = -(14 - std::abs(dx)); dz <= 14 - std::abs(dx); ++dz) {
+                    for (int dy = -2; dy <= 2; ++dy) {
+                        const Cell to = {x + dx, y + dy, z + dz};
+                        if (kindOf(level_.block(to[0], to[1], to[2])) == kWire) lookAt(to, now_ + (std::abs(dx) + std::abs(dz)) * light_);
+                    }
+                }
+            }
+        }
+    }
     {
         const bool ownWrite = applyingWire_ && applyingAt_[0] == x && applyingAt_[1] == y && applyingAt_[2] == z;
         const bool passive = previous != nullptr && passiveKind(kindOf(*previous)) && passiveKind(kindOf(block(x, y, z)));
@@ -1279,7 +1542,7 @@ void Redstone::blockChanged(int x, int y, int z, const Block* previous) {
     for (int d = 0; d < 6; ++d) {
         const int ox = x + kDx[d], oy = y + kDy[d], oz = z + kDz[d];
         const Block ob = block(ox, oy, oz);
-        if (kindOf(ob) == kObserver && faceOf(ob) == opp(d) && !isTrue(ob, "powered")) schedule(ox, oy, oz, 2);
+        if (kindOf(ob) == kObserver && faceOf(ob) == opp(d) && !isTrue(ob, "powered")) schedule(ox, oy, oz, 2 + static_cast<int>(std::ceil(light_)));
     }
     // A tripwire line runs up to forty-two blocks, far past the neighbours the queue below looks at, and nothing tells this Redstone that a
     // block was taken away (the game has Block.affectNeighborsAfterRemoval for that). So a hook whose line the change lies on is asked to walk
@@ -1301,7 +1564,10 @@ void Redstone::blockChanged(int x, int y, int z, const Block* previous) {
             if ((kDx[facing] != 0 && dz != 0) || (kDz[facing] != 0 && dx != 0)) continue;  // (not on the hook's own line)
             reached.push_back(h);
         }
-        for (const std::array<int, 3>& h : reached) hookState(h[0], h[1], h[2], -1, Block::Air);
+        for (const std::array<int, 3>& h : reached) {
+            if (light_ > 0.0) lookAt(h, now_ + apart(h, {x, y, z}) * light_);
+            else hookState(h[0], h[1], h[2], -1, Block::Air);
+        }
     }
     // What is near looks at itself again: the block, its neighbours, and theirs (a powered solid block gives its power to the blocks next to it).
     enqueueAround(x, y, z);
@@ -1320,7 +1586,7 @@ void Redstone::setOpen(int x, int y, int z, Block b, bool open, bool powered, bo
     host_.setBlock(x, y, z, apply(b));
     if (k == kDoor || k == kIronDoor) {  // a door is two blocks that open together
         const int oy = registry_.get(b, "half") == "lower" ? y + 1 : y - 1;
-        const Block other = block(x, oy, z);
+        const Block other = level_.block(x, oy, z);
         if (registry_.state(other).block == registry_.state(b).block) host_.setBlock(x, oy, z, apply(other));
     }
 }
@@ -1502,16 +1768,23 @@ bool Redstone::solveWireNetwork(int sx, int sy, int sz) {
 }
 
 void Redstone::evaluate(int x, int y, int z) {
+    // (What a thing stands on or hangs from is touched and not seen: that is always level_.block, whatever light is still on its way.)
     const Block b = block(x, y, z);
     const Kind k = kindOf(b);
     // A comparator's held output belongs to the block that stood there: it goes when another block takes its place (the game's block
     // entity goes with the block).
-    if (k != kComparator && !comparatorOut_.empty()) comparatorOut_.erase({x, y, z});
+    if (k != kComparator && !comparatorOut_.empty()) {
+        if (const auto held = comparatorOut_.find({x, y, z}); held != comparatorOut_.end()) {
+            if (light_ > 0.0) comparatorPast_[held->first].emplace_back(now_, held->second);
+            comparatorOut_.erase(held);
+        }
+    }
     switch (k) {
         case kWire: {
+            if (light_ > 0.0 && sturdy(level_.block(x, y - 1, z))) return lookAtWire(x, y, z, b);
             if (wireSettled_.count(std::array<int, 3>{x, y, z}) != 0) return;  // (its network was worked out in this pass and nothing near it has changed since)
-            if (solveWireNetwork(x, y, z)) return;
-            if (!sturdy(block(x, y - 1, z))) {  // dust needs a floor
+            if (light_ == 0.0 && solveWireNetwork(x, y, z)) return;
+            if (!sturdy(level_.block(x, y - 1, z))) {  // dust needs a floor
                 host_.setBlock(x, y, z, Block::Air);
                 if (const auto item = itemRegistry().find("redstone"); item && host_.drop) host_.drop(ItemStack(*item, 1), x + 0.5, y + 0.3, z + 0.5);
                 return;
@@ -1611,7 +1884,16 @@ void Redstone::evaluate(int x, int y, int z) {
             // pulls it back and has the power again, all before this function returns, so the queue never drains -- the frame
             // never comes back and the extend and contract sounds fire thousands of times a second (a piston placed beside a
             // block of redstone froze the game this way). One tick of delay turns the loop into the game's ticking clock.
-            if (pistonSignal(x, y, z, faceOf(b, "facing")) != isTrue(b, "extended")) schedule(x, y, z, 1);
+            if (pistonSignal(x, y, z, faceOf(b, "facing")) != isTrue(b, "extended")) {
+                // While light is slow, a row of blocks cannot start to move as one the moment its near end is pushed. All of it moves together here, when the push could have gone to
+                // the far end and back.
+                double farthest = 1.0;
+                PushStructure plan;
+                if (light_ > 0.0 && resolvePush(x, y, z, faceOf(b, "facing"), !isTrue(b, "extended"), plan)) {
+                    for (const Cell& moved : plan.move) farthest = std::max(farthest, apart(moved, {x, y, z}) + 1.0);
+                }
+                schedule(x, y, z, 1 + static_cast<int>(std::ceil(2.0 * farthest * light_)));
+            }
             return;
         }
         case kRail: {
@@ -1624,7 +1906,7 @@ void Redstone::evaluate(int x, int y, int z) {
         }
         case kPlainRail: {
             // RailBlock.updateState: where three rails meet, a signal switches which way the corner turns.
-            const auto at = [this](int bx, int by, int bz) { return block(bx, by, bz); };
+            const auto at = [this](int bx, int by, int bz) { return level_.block(bx, by, bz); };
             if (railNeighbourCount(registry_, x, y, z, at) == 3) {
                 connectRail(registry_, x, y, z, at, [this](int bx, int by, int bz, Block next) { host_.setBlock(bx, by, bz, next); }, hasNeighborSignal(x, y, z), false);
             }
@@ -1666,7 +1948,7 @@ void Redstone::evaluate(int x, int y, int z) {
             const int connected = attachedFace(b);
             if (connected < 0) return;
             const int f = opp(connected);
-            if (!sturdy(block(x + kDx[f], y + kDy[f], z + kDz[f]))) {
+            if (!sturdy(level_.block(x + kDx[f], y + kDy[f], z + kDz[f]))) {
                 host_.setBlock(x, y, z, Block::Air);
                 const Item item = itemRegistry().itemOfBlock(registry_.state(b).block);
                 if (item != Item::Air && host_.drop) host_.drop(ItemStack(item, 1), x + 0.5, y + 0.5, z + 0.5);
@@ -1699,7 +1981,7 @@ void Redstone::evaluate(int x, int y, int z) {
             // TripWireHookBlock.canSurvive: a hook hangs on the wall it points away from, and falls off its own accord when that is gone.
             const int facing = faceOf(b);
             const int wx = x + kDx[facing < 0 ? 0 : opp(facing)], wz = z + kDz[facing < 0 ? 0 : opp(facing)];
-            if (facing < 0 || !sturdy(block(wx, y, wz))) {
+            if (facing < 0 || !sturdy(level_.block(wx, y, wz))) {
                 host_.setBlock(x, y, z, Block::Air);
                 hooks_.erase({x, y, z});
                 const Item item = itemRegistry().itemOfBlock(registry_.state(b).block);
@@ -1905,6 +2187,7 @@ void Redstone::runScheduled(int x, int y, int z) {
             const int out = comparatorOutput(x, y, z, b);
             int& held = comparatorOut_[pos];
             const bool changed = held != out;
+            if (changed && light_ > 0.0) comparatorPast_[pos].emplace_back(now_, held);
             held = out;
             // The state's own `powered` flag is the bright torch (ComparatorBlock keeps it with the output).
             if (isTrue(b, "powered") != (out > 0)) host_.setBlock(x, y, z, registry_.with(b, "powered", out > 0 ? "true" : "false"));
@@ -1975,11 +2258,16 @@ void Redstone::tick() {
     // A tick can change a great many blocks (a piston's structure, a row of lamps, a clock's dust): one remesh per section at the end of it.
     const BatchScope batch(host_.beginBatch, host_.endBatch);
     ++time_;
+    followLight();
+    now_ = static_cast<double>(time_);
+    if (light_ > 0.0 && time_ % 64 == 0) forget();
     while (!due_.empty() && due_.begin()->first <= time_) {
         const std::array<int, 3> pos = due_.begin()->second;
         due_.erase(due_.begin());
         scheduled_.erase(pos);
-        if (level_.isLoaded(pos[0], pos[2])) runScheduled(pos[0], pos[1], pos[2]);
+        if (!level_.isLoaded(pos[0], pos[2])) continue;
+        if (light_ > 0.0 && kindOf(level_.block(pos[0], pos[1], pos[2])) != kPiston) as(pos, now_, [&] { runScheduled(pos[0], pos[1], pos[2]); });
+        else runScheduled(pos[0], pos[1], pos[2]);  // (a piston has waited until light told it all)
     }
     const std::set<std::array<int, 3>> plates = plates_;
     for (const std::array<int, 3>& p : plates) plateCheck(p[0], p[1], p[2]);

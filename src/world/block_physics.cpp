@@ -3,8 +3,10 @@
 #include "falcon/util/log.hpp"
 #include "falcon/world/cauldron.hpp"
 #include "falcon/world/player.hpp"
+#include "falcon/util/relativity.hpp"
 
 #include <algorithm>
+#include <utility>
 #include <cstdlib>
 #include <iterator>
 #include <string>
@@ -44,6 +46,11 @@ void BlockPhysics::tick() {
         BatchScope& operator=(const BatchScope&) = delete;
     } batch(host_);
     ++time_;
+    for (Blast& blast : std::exchange(blasts_, {})) {
+        blast.age += 1.0;
+        spreadBlast(blast, relativity::enabled() ? blast.age * relativity::speedOfLight() / 20.0 : 1.0e6);
+        if (blast.gone < static_cast<double>(blast.radius) * 2.0 + 1.0) blasts_.push_back(std::move(blast));
+    }
     while (!due_.empty() && due_.begin()->first <= time_) {
         const std::array<int, 3> pos = due_.begin()->second;
         due_.erase(due_.begin());
@@ -325,13 +332,14 @@ void BlockPhysics::tickFalling(FallingBlock& e) {
     e.yo = e.y;
     e.zo = e.z;
     e.vy -= 0.04;  // gravity
-    const std::array<double, 3> actual = collideAabb(level_, e.box(), e.vx, e.vy, e.vz);
+    const relativity::Vec way = relativity::wayOfTick(e.vx, e.vy, e.vz);
+    const std::array<double, 3> actual = collideAabb(level_, e.box(), way[0], way[1], way[2]);
     e.x += actual[0];
     e.y += actual[1];
     e.z += actual[2];
-    if (std::abs(e.vx - actual[0]) > 1.0E-5) e.vx = 0.0;
-    if (std::abs(e.vz - actual[2]) > 1.0E-5) e.vz = 0.0;
-    const bool vertical = std::abs(e.vy - actual[1]) > 1.0E-5;
+    if (std::abs(way[0] - actual[0]) > 1.0E-5) e.vx = 0.0;
+    if (std::abs(way[2] - actual[2]) > 1.0E-5) e.vz = 0.0;
+    const bool vertical = std::abs(way[1] - actual[1]) > 1.0E-5;
     e.onGround = vertical && e.vy < 0.0;
     if (vertical) e.vy = 0.0;
     if (!e.onGround && actual[1] < 0.0) e.fallDistance -= actual[1];  // (the step that lands does not count: Entity.checkFallDamage)
@@ -734,13 +742,14 @@ void BlockPhysics::tickTnt(PrimedTnt& e) {
     e.yo = e.y;
     e.zo = e.z;
     e.vy -= 0.04;
-    const std::array<double, 3> actual = collideAabb(level_, e.box(), e.vx, e.vy, e.vz);
+    const relativity::Vec way = relativity::wayOfTick(e.vx, e.vy, e.vz);
+    const std::array<double, 3> actual = collideAabb(level_, e.box(), way[0], way[1], way[2]);
     e.x += actual[0];
     e.y += actual[1];
     e.z += actual[2];
-    if (std::abs(e.vx - actual[0]) > 1.0E-5) e.vx = 0.0;
-    if (std::abs(e.vz - actual[2]) > 1.0E-5) e.vz = 0.0;
-    const bool vertical = std::abs(e.vy - actual[1]) > 1.0E-5;
+    if (std::abs(way[0] - actual[0]) > 1.0E-5) e.vx = 0.0;
+    if (std::abs(way[2] - actual[2]) > 1.0E-5) e.vz = 0.0;
+    const bool vertical = std::abs(way[1] - actual[1]) > 1.0E-5;
     e.onGround = vertical && e.vy < 0.0;
     if (vertical) e.vy = 0.0;
     e.vx *= 0.98;
@@ -820,10 +829,34 @@ int BlockPhysics::explode(double cx, double cy, double cz, float radius, bool fi
             }
         }
     }
-    const float diameter = radius * 2.0f;
+    Blast blast{cx, cy, cz, radius, fire, tntBlast_, {destroyed.begin(), destroyed.end()}, 0.0, -1.0, false, {}, {}, 0.0f};
+    if (host_.player) blast.playerSeen = seenPercent(cx, cy, cz, host_.player().box);
+    int cleared = static_cast<int>(blast.blocks.size());
+    if (relativity::enabled()) {
+        if (host_.entities && host_.hurtEntity) {  // (what stands in its way is counted before it is blown away, as the game does)
+            for (const PhysicsEntity& e : host_.entities()) {
+                if (std::hypot((e.box.minX + e.box.maxX) * 0.5 - cx, e.box.minY - cy, (e.box.minZ + e.box.maxZ) * 0.5 - cz) <= static_cast<double>(radius) * 2.0 + 4.0) blast.seen[e.id] = seenPercent(cx, cy, cz, e.box);
+            }
+        }
+        std::shuffle(blast.blocks.begin(), blast.blocks.end(), rng_);
+        spreadBlast(blast, 0.0);
+        blasts_.push_back(std::move(blast));
+    } else {
+        cleared = spreadBlast(blast, 1.0e9);
+    }
+    if (host_.sound) host_.sound("entity.generic.explode", 4.0f, (1.0f + (nextFloat() - nextFloat()) * 0.2f) * 0.7f, cx, cy, cz);
+    if (host_.exploded) host_.exploded(cx, cy, cz, radius, cleared);
+    return cleared;
+}
+
+
+int BlockPhysics::spreadBlast(Blast& blast, double reach) {
+    const double cx = blast.x, cy = blast.y, cz = blast.z;
+    const float radius = blast.radius, diameter = radius * 2.0f;
+    const auto comesTo = [&](double far) { return far > blast.gone && far <= reach; };
     const auto affect = [&](double ex, double ey, double ez, double eyeY, float seen, double& outDx, double& outDy, double& outDz, float& impact) {
         const double dist = std::sqrt((ex - cx) * (ex - cx) + (ey - cy) * (ey - cy) + (ez - cz) * (ez - cz)) / diameter;
-        if (dist > 1.0) return false;
+        if (dist > 1.0 || !comesTo(dist * diameter)) return false;
         double dx = ex - cx, dy = eyeY - cy, dz = ez - cz;
         const double length = std::sqrt(dx * dx + dy * dy + dz * dz);
         if (length == 0.0) return false;
@@ -834,14 +867,15 @@ int BlockPhysics::explode(double cx, double cy, double cz, float radius, bool fi
         return true;
     };
     // The player.
-    if (host_.player) {
+    if (host_.player && !blast.playerHit) {
         const PhysicsPlayer p = host_.player();
         double dx, dy, dz;
         float impact;
         const double px = (p.box.minX + p.box.maxX) * 0.5, pz = (p.box.minZ + p.box.maxZ) * 0.5;
-        if (p.hurtable && affect(px, p.box.minY, pz, p.eyeY, seenPercent(cx, cy, cz, p.box), dx, dy, dz, impact) && impact > 0.0f) {
-            if (host_.hurtPlayer) host_.hurtPlayer(static_cast<float>(static_cast<int>((impact * impact + impact) / 2.0f * 7.0f * diameter + 1.0f)));
-            if (host_.pushPlayer) host_.pushPlayer(dx * impact, dy * impact, dz * impact);
+        if (p.hurtable && affect(px, p.box.minY, pz, p.eyeY, blast.playerSeen, dx, dy, dz, impact)) {
+            blast.playerHit = true;
+            if (impact > 0.0f && host_.hurtPlayer) host_.hurtPlayer(static_cast<float>(static_cast<int>((impact * impact + impact) / 2.0f * 7.0f * diameter + 1.0f)));
+            if (impact > 0.0f && host_.pushPlayer) host_.pushPlayer(dx * impact, dy * impact, dz * impact);
         }
     }
     // The other living things near (Explosion.hurtEntities): hurt by how much of the bang they caught, and thrown the same way as the player.
@@ -850,10 +884,13 @@ int BlockPhysics::explode(double cx, double cy, double cz, float radius, bool fi
             const double ex = (e.box.minX + e.box.maxX) * 0.5, ez = (e.box.minZ + e.box.maxZ) * 0.5;
             // The distance first: seenPercent walks a grid of rays over the box, and most of the world's mobs are nowhere near this bang.
             const double reachX = ex - cx, reachY = e.box.minY - cy, reachZ = ez - cz;
-            if (std::sqrt(reachX * reachX + reachY * reachY + reachZ * reachZ) > static_cast<double>(diameter)) continue;
+            if (std::sqrt(reachX * reachX + reachY * reachY + reachZ * reachZ) > static_cast<double>(diameter) || blast.hit.count(e.id) != 0) continue;
+            const auto saw = blast.seen.find(e.id);
             double dx, dy, dz;
             float impact;
-            if (!affect(ex, e.box.minY, ez, e.eyeY, seenPercent(cx, cy, cz, e.box), dx, dy, dz, impact) || impact <= 0.0f) continue;
+            if (!affect(ex, e.box.minY, ez, e.eyeY, saw != blast.seen.end() ? saw->second : seenPercent(cx, cy, cz, e.box), dx, dy, dz, impact)) continue;
+            blast.hit.insert(e.id);
+            if (impact <= 0.0f) continue;
             host_.hurtEntity(e.id, static_cast<float>(static_cast<int>((impact * impact + impact) / 2.0f * 7.0f * diameter + 1.0f)), dx * impact, dy * impact, dz * impact);
         }
     }
@@ -880,11 +917,12 @@ int BlockPhysics::explode(double cx, double cy, double cz, float radius, bool fi
         other.vz += dz * impact;
     }
     // The blocks, in random order.
-    std::vector<std::array<int, 3>> order(destroyed.begin(), destroyed.end());
-    std::shuffle(order.begin(), order.end(), rng_);
+    if (reach > 1.0e8) std::shuffle(blast.blocks.begin(), blast.blocks.end(), rng_);
     int cleared = 0;
     if (host_.beginBatch) host_.beginBatch();
-    for (const std::array<int, 3>& pos : order) {
+    const auto here = [&](const std::array<int, 3>& pos) { return reach > 1.0e8 || comesTo(std::hypot(pos[0] + 0.5 - cx, pos[1] + 0.5 - cy, pos[2] + 0.5 - cz)); };
+    for (const std::array<int, 3>& pos : blast.blocks) {
+        if (!here(pos)) continue;
         const Block b = block(pos[0], pos[1], pos[2]);
         if (registry_.isAir(b)) continue;
         const int index = registry_.state(b).block;
@@ -892,7 +930,7 @@ int BlockPhysics::explode(double cx, double cy, double cz, float radius, bool fi
             primeTnt(pos[0], pos[1], pos[2], nextInt(20) + 10);  // TntBlock.onExplosionHit: a short fuse (80 / 8 .. 80 / 4 + 80 / 8)
         } else if (host_.drops) {
             // LootContext's explosion_radius: with the rule on, each item survives one time in `radius` (ApplyExplosionDecay).
-            const bool decay = host_.explosionDecay && host_.explosionDecay(tntBlast_);
+            const bool decay = host_.explosionDecay && host_.explosionDecay(blast.byTnt);
             for (ItemStack drop : host_.drops(b)) {
                 if (decay) {
                     int kept = 0;
@@ -910,9 +948,9 @@ int BlockPhysics::explode(double cx, double cy, double cz, float radius, bool fi
     }
     // The fire it leaves (Explosion.finalizeExplosion): a third of the cells it cleared, with something solid under them, burn. It goes through the
     // world's own block change, so a fire that cannot stand there does not stay (the neighbours are told either way).
-    if (fire && host_.setBlock) {
-        for (const std::array<int, 3>& pos : order) {
-            if (nextInt(3) != 0) continue;
+    if (blast.fire && host_.setBlock) {
+        for (const std::array<int, 3>& pos : blast.blocks) {
+            if (!here(pos) || nextInt(3) != 0) continue;
             const int x = pos[0], y = pos[1], z = pos[2];
             if (!registry_.isAir(block(x, y, z))) continue;
             const Block under = block(x, y - 1, z);
@@ -922,8 +960,7 @@ int BlockPhysics::explode(double cx, double cy, double cz, float radius, bool fi
         }
     }
     if (host_.endBatch) host_.endBatch();
-    if (host_.sound) host_.sound("entity.generic.explode", 4.0f, (1.0f + (nextFloat() - nextFloat()) * 0.2f) * 0.7f, cx, cy, cz);
-    if (host_.exploded) host_.exploded(cx, cy, cz, radius, cleared);
+    blast.gone = reach;
     return cleared;
 }
 

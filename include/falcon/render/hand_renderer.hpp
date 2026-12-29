@@ -187,7 +187,7 @@ private:
     };
     void rescanSpecialChunk(ChunkPos pos, const Chunk& chunk, SpecialChunkScan& scan);
     void drawHand(WorldRenderer& world, const HandFrame& frame, bool other);
-    void drawArm(WorldRenderer& world, const HandFrame& frame, float side, float swing, float equip, float swayX, float swayY, bool sleeve);
+    void drawArm(WorldRenderer& world, const HandFrame& frame, float side, float swayX, float swayY, bool sleeve);
     // The parchment a map in the hand is drawn on (textures/map/map_background_checkerboard.png, the map's border with its
     // checkerboard showing through what has not been drawn): null when the game has none.
     const Texture2D* mapBackground();

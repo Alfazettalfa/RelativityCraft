@@ -513,6 +513,7 @@ void Mobs::clear() {
     shots_.clear();
     trails_.clear();
     playerTrail_.clear();
+    strikes_.clear();
 }
 
 int Mobs::pick(const std::array<double, 3>& eye, const std::array<double, 3>& look, double maxDistance, double* distance) const {
@@ -997,7 +998,7 @@ struct MobBrain final : MobActs {
     int randomInt(int bound) override { return mobs.randomInt(bound); }
     void hurtPlayer(float amount, float knockback) override {
         if (mobs.senses_ != nullptr && !mobs.senses_->landsOnPlayer()) return;  // (the player is no longer where it sees them)
-        if (mobs.host_.hurtPlayer) mobs.host_.hurtPlayer(scaleForDifficulty(amount, in.difficulty), m.x, m.z, knockback);
+        mobs.strikePlayer(m, scaleForDifficulty(amount, in.difficulty), knockback, in);
     }
     void effectPlayer(const char* effect, int ticks, int amplifier) override {
         if (mobs.host_.effectPlayer) mobs.host_.effectPlayer(effect, ticks, amplifier);
@@ -1398,7 +1399,7 @@ struct MobBrain final : MobActs {
             const float shove = std::string_view(sp().id) == "hoglin" ? 1.2f : 0.4f;
             if (mobs.senses_ != nullptr && !mobs.senses_->landsOnPlayer()) return;  // (it struck at where it saw the player)
             const bool blocked = shielded();  // (asked first: the blow may break the shield)
-            if (mobs.host_.hurtPlayer) mobs.host_.hurtPlayer(scaleForDifficulty(sp().attack + weapon, in.difficulty), m.x, m.z, shove);
+            mobs.strikePlayer(m, scaleForDifficulty(sp().attack + weapon, in.difficulty), shove, in);
             // doHurtTarget's extras: CaveSpider's poison (7 s on Normal, 15 s on Hard), Husk's hunger, WitherSkeleton's wither, and the flames a
             // burning zombie passes on (Zombie.doHurtTarget).
             const std::string_view who = sp().id;
@@ -1762,7 +1763,7 @@ struct MobBrain final : MobActs {
             accel = 0.15;
             if (hasPlayer && playerDistanceSq() < 64.0 && m.attackCooldown <= 0) {
                 m.attackCooldown = 40;
-                if (mobs.host_.hurtPlayer) mobs.host_.hurtPlayer(scaleForDifficulty(10.0f, in.difficulty), m.x, m.z, 1.6f);
+                mobs.strikePlayer(m, scaleForDifficulty(10.0f, in.difficulty), 1.6f, in);
                 if (mobs.host_.sound) mobs.host_.sound("entity.ender_dragon.growl", m.x, m.y, m.z, 5.0f, 0.8f + mobs.random() * 0.3f, true);
             }
             const double ddx = tx - m.x, ddy = ty - m.y, ddz = tz - m.z;
@@ -2221,22 +2222,25 @@ void Mobs::moveMob(Mob& m, const MobTick& in) {
         m.vx = m.vy = m.vz = 0.0;
     } else if ((sp.traits & kMobSwims) != 0 && m.inWater) {  // (the brain sets the velocity: the water only slows it)
         moveBody(level, m, m.vx, m.vy, m.vz, false);
-        m.vx *= 0.9;
-        m.vy = m.dead() ? m.vy * 0.9 - 0.01 : m.vy * 0.9;
-        m.vz *= 0.9;
+        const double kept = relativity::keptOfTick(0.9, m.vx, m.vy, m.vz);
+        m.vx *= kept;
+        m.vy = m.dead() ? m.vy * kept - 0.01 : m.vy * kept;
+        m.vz *= kept;
         m.fallDistance = 0.0;
     } else if ((sp.traits & kMobNoClip) != 0 && !m.dead()) {
         m.x += m.vx * factor;
         m.y += m.vy * factor;
         m.z += m.vz * factor;
-        m.vx *= 0.91;
-        m.vy *= 0.91;
-        m.vz *= 0.91;
+        const double kept = relativity::keptOfTick(0.91, m.vx, m.vy, m.vz);
+        m.vx *= kept;
+        m.vy *= kept;
+        m.vz *= kept;
     } else if (flies) {
         moveBody(level, m, m.vx, m.vy, m.vz, false);
-        m.vx *= 0.91;
-        m.vy *= 0.91;
-        m.vz *= 0.91;
+        const double kept = relativity::keptOfTick(0.91, m.vx, m.vy, m.vz);
+        m.vx *= kept;
+        m.vy *= kept;
+        m.vz *= kept;
         if (m.dead()) m.vy -= 0.04;
     } else {
         const double yawRad = static_cast<double>(m.yaw) / static_cast<double>(kDegrees);
@@ -2276,15 +2280,17 @@ void Mobs::moveMob(Mob& m, const MobTick& in) {
             if (m.moveSpeed > 0.0f) { m.vx += px * 0.02; m.vz += pz * 0.02; }
             if (m.moveSpeed > 0.0f && m.horizontalCollision) m.vy += 0.04;
             moveBody(level, m, m.vx, m.vy, m.vz, true);
-            m.vx *= 0.8;
-            m.vz *= 0.8;
+            const double kept = relativity::keptOfTick(0.8, m.vx, 0.0, m.vz);
+            m.vx *= kept;
+            m.vz *= kept;
             m.vy = m.vy * 0.8 - 0.02;
             m.fallDistance = 0.0;
         } else if (m.inLava && !striderStands(level, m)) {
             if (m.moveSpeed > 0.0f) { m.vx += px * 0.02; m.vz += pz * 0.02; }
             moveBody(level, m, m.vx, m.vy, m.vz, true);
-            m.vx *= 0.5;
-            m.vz *= 0.5;
+            const double kept = relativity::keptOfTick(0.5, m.vx, 0.0, m.vz);
+            m.vx *= kept;
+            m.vz *= kept;
             m.vy = m.vy * 0.5 - 0.02;
             m.fallDistance = 0.0;
         } else {
@@ -2311,8 +2317,9 @@ void Mobs::moveMob(Mob& m, const MobTick& in) {
             if (m.onGround) m.fallDistance = 0.0;
             m.vy = (m.vy - 0.08) * 0.98;
             if ((sp.traits & kMobSlowFall) != 0 && m.vy < -0.1) m.vy = -0.1;  // a chicken flaps
-            m.vx *= friction;
-            m.vz *= friction;
+            const double kept = relativity::keptOfTick(friction, m.vx, 0.0, m.vz);
+            m.vx *= kept;
+            m.vz *= kept;
         }
         striderFloat(level, m);
         // (A path the mob cannot walk — a wall it did not know about — is given up in follow(), as PathNavigation.doStuckDetection does.)
@@ -2484,9 +2491,10 @@ void Mobs::tickShots(const MobTick& in) {
             p.vx += (tx / length * 0.15 - p.vx) * 0.1;
             p.vy += (ty / length * 0.15 - p.vy) * 0.1;
             p.vz += (tz / length * 0.15 - p.vz) * 0.1;
-            p.x += p.vx;
-            p.y += p.vy;
-            p.z += p.vz;
+            const relativity::Vec way = relativity::wayOfTick(p.vx, p.vy, p.vz);
+            p.x += way[0];
+            p.y += way[1];
+            p.z += way[2];
             if (in.playerTargetable && length < 0.8) {
                 const bool blocked = host_.shieldBlocks && host_.shieldBlocks(p.x - p.vx, p.z - p.vz);
                 if (host_.hurtPlayer) host_.hurtPlayer(scaleForDifficulty(p.damage, in.difficulty), p.x - p.vx, p.z - p.vz, 0.1f);
@@ -2508,21 +2516,34 @@ void Mobs::tickShots(const MobTick& in) {
             p.vx = static_cast<double>(random()) * 0.2 - 0.1;
             p.vz = static_cast<double>(random()) * 0.2 - 0.1;
         }
-        // Two half steps, so a fast arrow does not jump through a wall.
+        // Two half steps, so a fast arrow does not jump through a wall. (An arrow leaves a bow with 3 blocks a tick, which is far more than light goes: that is its momentum, and its
+        // way is always shorter than light's.)
+        const relativity::Vec way = relativity::wayOfTick(p.vx, p.vy, p.vz);
+        if (p.vx != 0.0 || p.vy != 0.0 || p.vz != 0.0) p.heading = {p.vx, p.vy, p.vz};
         bool hitBlock = false;
         int hitX = 0, hitY = 0, hitZ = 0;  // (the block, once one is met: the arrow is backed out of it below)
         for (int step = 0; step < 2 && !hitBlock; ++step) {
-            p.x += p.vx / 2.0;
-            p.y += p.vy / 2.0;
-            p.z += p.vz / 2.0;
+            p.x += way[0] / 2.0;
+            p.y += way[1] / 2.0;
+            p.z += way[2] / 2.0;
             if (mobBlocks(level.block(fl(p.x), fl(p.y), fl(p.z)))) {
                 hitBlock = true;
                 hitX = fl(p.x);
                 hitY = fl(p.y);
                 hitZ = fl(p.z);
-                p.x -= p.vx / 2.0;
-                p.y -= p.vy / 2.0;
-                p.z -= p.vz / 2.0;
+                // Back to where the way meets the block (found by halving), just short of it.
+                double free = 0.0, inside = 1.0;
+                const double x0 = p.x - way[0] / 2.0, y0 = p.y - way[1] / 2.0, z0 = p.z - way[2] / 2.0;
+                for (int i = 0; i < 12; ++i) {
+                    const double half = 0.5 * (free + inside);
+                    (mobBlocks(level.block(fl(x0 + way[0] / 2.0 * half), fl(y0 + way[1] / 2.0 * half), fl(z0 + way[2] / 2.0 * half))) ? inside : free) = half;
+                }
+                p.x = x0 + way[0] / 2.0 * free;
+                p.y = y0 + way[1] / 2.0 * free;
+                p.z = z0 + way[2] / 2.0 * free;
+                hitX = fl(x0 + way[0] / 2.0 * inside);
+                hitY = fl(y0 + way[1] / 2.0 * inside);
+                hitZ = fl(z0 + way[2] / 2.0 * inside);
             }
         }
         // TargetBlock.onProjectileHit: the block it came to, the face it struck (it was flying along the axis of that face), and the point of
@@ -2741,6 +2762,26 @@ void Mobs::tickShots(const MobTick& in) {
 
 // ---------------------------------------------------------------------------------------------------------------
 
+// A mob strikes at the player. While light is slow its blow goes out as fast as light: it lands when it has come to them, or misses one who got away meanwhile.
+void Mobs::strikePlayer(const Mob& m, float amount, float knockback, const MobTick& in) {
+    if (!relativity::enabled()) {
+        if (host_.hurtPlayer) host_.hurtPlayer(amount, m.x, m.z, knockback);
+        return;
+    }
+    const std::array<double, 3> from = {m.x, m.y + static_cast<double>(m.height) * 0.5, m.z};
+    strikes_.push_back({from, tickCount_, std::hypot(in.player[0] - from[0], in.player[1] + static_cast<double>(in.playerHeight) * 0.5 - from[1], in.player[2] - from[2]) + 1.5, amount, knockback});
+}
+
+void Mobs::landStrikes(const MobTick& in) {
+    std::erase_if(strikes_, [&](const Strike& strike) {
+        const double come = static_cast<double>(tickCount_ - strike.since) * relativity::speedOfLight() / 20.0;
+        const double far = std::hypot(in.player[0] - strike.from[0], in.player[1] + static_cast<double>(in.playerHeight) * 0.5 - strike.from[1], in.player[2] - strike.from[2]);
+        if (relativity::enabled() && far > come) return come > strike.limit;
+        if (host_.hurtPlayer) host_.hurtPlayer(strike.amount, strike.from[0], strike.from[2], strike.knockback);
+        return true;
+    });
+}
+
 void Mobs::tick(const MobTick& in) {
     if (in.level == nullptr) return;
     if (kitDifficultyOverride() < 0) kitDifficulty_ = in.difficulty;  // (a mob spawned between ticks is equipped at the world's difficulty)
@@ -2748,6 +2789,7 @@ void Mobs::tick(const MobTick& in) {
     pathBudget_ = 3;
     playerAt_ = {in.player[0], in.player[2]};
     if (relativity::enabled()) sensed_ = in;
+    if (!strikes_.empty()) landStrikes(in);
     openTestPack(in);
     for (Mob& m : mobs_) m.jockeyed = false;
     for (const Mob& rider : mobs_) {

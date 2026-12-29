@@ -87,6 +87,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <functional>
 
 namespace falcon {
 
@@ -1893,13 +1894,52 @@ private:
     bool exact_ = false;
     bool advancePlayerClock();
     void noteVelocity();
+    // ---- what is on its way while light is slow (game_session_causality.cpp) ----
+    [[nodiscard]] double moment() const;                       // now, in ticks of the world: a thing that arrives does so between two of them
+    [[nodiscard]] double lightTicks(double blocks) const;      // the ticks light needs for a way (0: it is instant)
+    void afterLight(double blocks, std::function<void()> arrives);  // when light could have come `blocks` far; at once while it is instant
+    void letArrive(bool all = false);
+    std::multimap<double, std::function<void()>> onItsWay_;
+    std::optional<double> arriving_;
+    struct Reach {  // a click of the player that is being worked out
+        struct Edit {
+            std::array<int, 3> at;
+            Block was, to;
+        };
+        std::array<double, 3> from;
+        std::vector<Edit> edits;
+        double farthest;
+    };
+    std::optional<Reach> reaching_;
+    class Reaching {
+    public:
+        Reaching(GameSession& session, const std::array<double, 3>& eye);
+        ~Reaching();
+        Reaching(const Reaching&) = delete;
+        Reaching& operator=(const Reaching&) = delete;
+
+    private:
+        GameSession& session_;
+    };
+    std::set<std::array<int, 3>> awaited_;  // the blocks a click is on its way to: another one there would come to what is gone or taken
+    [[nodiscard]] double reachTo(int x, int y, int z) const;
+    bool handReachesFor(int x, int y, int z, Block block);  // setBlock while the player clicks: true when it is sent off instead
+    struct FlyingBlow {
+        std::array<double, 3> from, along;
+        double limit, since, gone;
+        Blow blow;
+    };
+    std::vector<FlyingBlow> blows_;
+    std::optional<Blow> landing_;  // the blow that has just arrived, struck as hard as it was when it set out
+    void advanceBlows();
+    void neighbourHears(int x, int y, int z);  // a block next to one that changed looks whether it can stay as it is
     void beginRelativisticFrame(const Camera& cam);
     [[nodiscard]] std::array<double, 3> eyesFromNeck() const;  // where the eyes are, from the axis the head turns on
     float headYaw_ = 0.0f, headPitch_ = 0.0f;                  // ... which way it was turned a frame ago
     std::array<double, 2> headTurn_{};                         // ... and how fast it turns: yaw and pitch, radians a second of the player's
     double headAt_ = -1.0;
     void recordTrails();
-    bool mobAsSeen(const Mob& now, const std::array<double, 3>& eye, Mob& seen);
+    bool mobAsSeen(const Mob& now, const std::array<double, 3>& eye, Mob& seen, MobPast& past);
     void logRelativisticFrame(const Camera& cam, int width, int height);
     bool pinnedPose_ = false;  // teleported: the camera stays where it was put
     bool trimPending_ = false;  // a burst of loading happened: give the memory it used back once things are quiet

@@ -1,5 +1,7 @@
 #include "falcon/util/relativity.hpp"
 
+#include "falcon/util/real_sky.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -93,6 +95,17 @@ struct Eye {
         }
         return out;
     }
+    template <class Spectrum>
+    [[nodiscard]] std::array<double, 3> shifted(double d, Spectrum&& spectrum) const {  // any light, given by its spectrum at rest
+        std::array<double, 3> sum{};
+        for (double w = 360.0; w <= 830.0; w += 1.0) {
+            const std::array<double, 3> eye = screenRgb(observerXyz(w));
+            const double light = spectrum(w * d);
+            for (std::size_t i = 0; i < 3; ++i) sum[i] += eye[i] * light;
+        }
+        for (std::size_t i = 0; i < 3; ++i) sum[i] *= std::pow(d, 5.0) / white[i];
+        return sum;
+    }
     [[nodiscard]] std::array<double, 3> glow(double kelvin) const {  // a black body, next to a white wall in the sun
         std::array<double, 3> sum{};
         for (double w = 360.0; w <= 830.0; w += 1.0) {
@@ -109,17 +122,18 @@ const Eye& eye() {
     return it;
 }
 
-void fitToScreen(std::array<double, 3>& c) {
+// `white`: how bright white itself is with the same shift. The screen ends at 1. If everything over it were cut off there, a pig that comes nearer would be one
+// flat colour, since most of its picture is over it. So brightness is bent towards the end as film does it (Reinhard's curve with its white point there):
+// x (1 + x / white^2) / (1 + x). White just reaches the end, what is darker stays darker, and with no shift (white = 1) nothing changes at all.
+void fitToScreen(std::array<double, 3>& c, double white) {
     // A colour purer than the screen's: as much white is added as it takes. One brighter than it: as bright as it goes, in its own hue.
     const double grey = std::max(0.0, 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]), least = std::min({c[0], c[1], c[2]});
     if (least < 0.0) {
         const double keep = grey / (grey - least);
         for (double& v : c) v = std::max(0.0, grey + (v - grey) * keep);
     }
-    const double top = std::max({c[0], c[1], c[2]});
-    if (top > 1.0) {
-        for (double& v : c) v /= top;
-    }
+    const double most = std::max(1.0, white), was = std::max({c[0], c[1], c[2]}), bent = (1.0 + was / (most * most)) / (1.0 + was);
+    for (double& v : c) v *= bent / std::max(1.0, was * bent);
 }
 
 Vec clampBeta(Vec beta) {
@@ -180,26 +194,58 @@ uniform vec3 uRelMomentum;   // the observer's velocity / c, times its Lorentz f
 uniform float uRelGamma;     // its Lorentz factor
 uniform vec3 uRelSource;     // the drawn object's velocity / c
 uniform vec4 uRelSourceMomentum;  // ... times its Lorentz factor, and that factor
-uniform float uRelDistance;  // the distance its delay was worked out for (below 0: at rest)
+uniform vec3 uRelMiddle;     // the point of it that its delay was worked out for
+uniform float uRelDistance;  // ... and how far that is (below 0: a thing at rest)
 out vec3 vRelSeen;           // where the point is seen: the fragment takes the observer's Doppler factor from the direction
 out float vRelSent;          // the source's part of it
-vec3 relPosition(vec3 p) {
-    vRelSent = 1.0;
-    bool moving = uRelDistance >= 0.0 && dot(uRelSource, uRelSource) > 0.0;
-    if (moving) {
+bool relMoving() { return uRelDistance >= 0.0 && dot(uRelSource, uRelSource) > 0.0; }
+vec3 relPlace(vec3 p) {
+    if (relMoving()) {
+        // It is shorter along its way than at rest, by its Lorentz factor.
+        float g = uRelSourceMomentum.w;
+        p -= uRelSourceMomentum.xyz * (dot(uRelSourceMomentum.xyz, p - uRelMiddle) / (g * (g + 1.0)));
         // The object was put where it was when the light of its middle left; the light of this corner left a little earlier or later: |p + s t| = R - t.
         float far = length(p);
         float a = 1.0 / (uRelSourceMomentum.w * uRelSourceMomentum.w), b = uRelDistance + dot(p, uRelSource), c = (uRelDistance - far) * (uRelDistance + far);
         p += uRelSource * (c / (b + sqrt(max(b * b - a * c, 0.0))));
     }
+    return p;
+}
+vec3 relPosition(vec3 p) {
+    vRelSent = 1.0;
+    p = relPlace(p);
     float r = length(p);
     if (r < 1.0e-6) { vRelSeen = p; return p; }
     vec3 n = p / r;
-    if (moving) vRelSent = 1.0 / relStretch(uRelSourceMomentum.xyz, uRelSourceMomentum.w, n);
+    if (relMoving()) vRelSent = 1.0 / relStretch(uRelSourceMomentum.xyz, uRelSourceMomentum.w, n);
     vRelSeen = relBoosted(uRelMomentum, uRelGamma, n) * r;
     return vRelSeen;
 }
 #define REL_POSITION(p) relPosition(p)
+)";
+// For a body whose parts move on their own (a mob's legs): every corner has a velocity, and the corners were put where their own light left them.
+constexpr char kPartsVertexLibrary[] = R"(
+out vec3 vRelPlace;           // where the corner is, relative to the eyes, in the world
+out vec3 vRelMotion;          // its velocity / c, times its Lorentz factor
+vec3 relOwn = vec3(0.0);
+vec3 relCorner(vec3 p) {
+    vRelPlace = relPlace(p);
+    vRelMotion = relOwn + (relMoving() ? uRelSourceMomentum.xyz : vec3(0.0));
+    return relPosition(p);
+}
+#undef REL_POSITION
+)";
+constexpr char kCornerMotion[] = R"(
+layout(location = 3) in vec3 aRelMotion;
+#define REL_POSITION(p) (relOwn = aRelMotion, relCorner(p))
+)";
+// The same for a stiff thing that turns and is swung (what the player holds): the motion of its points is a matrix times where they are in it.
+constexpr char kMovedMotion[] = R"(
+uniform mat4 uRelMotion;
+vec3 relMoved(vec3 p) { relOwn = (uRelMotion * vec4(p, 1.0)).xyz; return relModel(p); }
+#undef REL_MODEL
+#define REL_MODEL(p) relMoved(p)
+#define REL_POSITION(p) relCorner(p)
 )";
 
 // Model space to camera-relative world space, for what is not drawn in the latter (dropped items, falling blocks).
@@ -282,33 +328,126 @@ uniform vec3 uRelMomentum;
 uniform float uRelGamma;
 uniform float uRelBeaming;
 uniform sampler2D uRelEye;
-vec3 relEye(float octaves, float row) { return textureLod(uRelEye, vec2(((octaves + 2.0) * 100.0 + 0.5) / 1201.0, (row + 0.5) / 4.0), 0.0).rgb; }
-// What looks like `shown` at rest, and glows with `glow` times the light of a black body of `kelvin`, seen with the Doppler factor d.
-vec3 relSeen(vec3 shown, float glow, float kelvin, float d) {
-    vec3 c = pow(max(shown, vec3(0.0)), vec3(2.2));
-    float octaves = log2(d);
-    vec3 light = c.r * relEye(octaves, 0.0) + c.g * relEye(octaves, 1.0) + c.b * relEye(octaves, 2.0) + glow * relEye(octaves + log2(kelvin / 288.0), 3.0);
-    light *= exp2(5.0 * (uRelBeaming - 1.0) * octaves);
+vec3 relEye(float octaves, float row) { return textureLod(uRelEye, vec2(((octaves + 2.0) * 100.0 + 0.5) / 1201.0, (row + 0.5) / 6.0), 0.0).rgb; }
+// The light of what looks like `shown` at rest, and glows with `glow` times the light of a black body of `kelvin`, seen `octaves` higher (log2 of the Doppler factor); `white`: that of white.
+vec3 relLight(vec3 shown, float glow, float kelvin, float octaves, out vec3 white) {
+    vec3 c = pow(max(shown, vec3(0.0)), vec3(2.2)), red = relEye(octaves, 0.0), green = relEye(octaves, 1.0), blue = relEye(octaves, 2.0);
+    white = red + green + blue;
+    vec3 light = c.r * red + c.g * green + c.b * blue;
+    float warm = octaves + log2(kelvin / 288.0);
+    if (glow > 0.0 && warm > 0.9) light += glow * relEye(warm, 3.0);  // (under some 540 K nothing glows that an eye could see by day)
+    return light;
+}
+float relBeam(float octaves) { return exp2(5.0 * (uRelBeaming - 1.0) * octaves); }
+// Light as the screen can show it.
+vec3 relFit(vec3 light, vec3 white) {
     float grey = max(dot(light, vec3(0.2126, 0.7152, 0.0722)), 0.0), least = min(light.r, min(light.g, light.b));
     if (least < 0.0) light = max(grey + (light - grey) * (grey / (grey - least)), vec3(0.0));  // purer than the screen can show: white is added
-    light /= max(1.0, max(light.r, max(light.g, light.b)));                                    // brighter than it can: in its own hue
-    return pow(light, vec3(1.0 / 2.2));
+    // Brighter than it can: bent towards the brightest it can (fitToScreen above), in its own hue.
+    float most = max(1.0, max(white.r, max(white.g, white.b))), top = max(light.r, max(light.g, light.b)), bent = (1.0 + top / (most * most)) / (1.0 + top);
+    return pow(light * (bent / max(1.0, top * bent)), vec3(1.0 / 2.2));
+}
+vec3 relSeen(vec3 shown, float glow, float kelvin, float d) {
+    vec3 white;
+    float octaves = log2(d), beam = relBeam(octaves);
+    vec3 light = relLight(shown, glow, kelvin, octaves, white);
+    return relFit(light * beam, white * beam);
 }
 )";
+//
+// A block or a mob is made of the square pixels of its picture, and each of them is one thing with one place and one velocity: its shift is that of its middle.
+// REL_TEXEL finds how far that is from this fragment. What the corners say of a triangle grows evenly over it, the place on the picture too, so the steps to the
+// middle that the screen's derivatives give for the one are right for the others, without an approximation.
 constexpr char kFragmentVarying[] = R"(
 in vec3 vRelSeen;
-in float vRelSent;
-float relD() {
-    float r = length(vRelSeen);
-    return r < 1.0e-6 ? 1.0 : vRelSent / relStretch(-uRelMomentum, uRelGamma, vRelSeen / r);
+vec3 relSeenStep = vec3(0.0);
+vec2 relSteps(vec2 at) {
+    vec2 off = floor(at) + 0.5 - at, x = dFdx(at), y = dFdy(at);
+    float area = x.x * y.y - x.y * y.x;
+    if (abs(area) < 1.0e-14) return vec2(0.0);
+    vec2 steps = vec2(off.x * y.y - off.y * y.x, x.x * off.y - x.y * off.x) / area;
+    return steps * min(1.0, 4096.0 / max(length(steps), 1.0));
 }
-#define REL_COLOR(c) relSeen(c, 1.0, 288.0, relD())
-#define REL_HAZE(c) relSeen(c, 1.0, 250.0, relD())
+float relToEyes(vec3 seen) {  // the observer's part of the Doppler factor, for what is seen there
+    float r = length(seen);
+    return r < 1.0e-6 ? 1.0 : 1.0 / relStretch(-uRelMomentum, uRelGamma, seen / r);
+}
+)";
+constexpr char kOneMotion[] = R"(
+in float vRelSent;
+void relTexel(vec2 at) {
+    vec2 steps = relSteps(at);
+    relSeenStep = dFdx(vRelSeen) * steps.x + dFdy(vRelSeen) * steps.y;
+}
+// What moves in a moving picture (a fire's gas) moves over the face it is on: `flow` is the number of that picture, 0 for none.
+uniform sampler2DArray uRelFlow;
+uniform float uRelTick;  // a block a tick, over c
+float relFlowing = 1.0;
+void relFlow(vec2 uv, float flow, vec3 place) {
+    if (flow < 0.5) return;  // (the same for the whole of a face, so the derivatives below are whole)
+    vec2 at = uv * 16.0, x = dFdx(at), y = dFdy(at);
+    vec3 placeX = dFdx(place), placeY = dFdy(place);
+    float area = x.x * y.y - x.y * y.x;
+    if (abs(area) < 1.0e-14) return;
+    vec2 pace = (texelFetch(uRelFlow, ivec3(ivec2(mod(floor(at), 16.0)), int(flow + 0.5) - 1), 0).rg * 255.0 - 128.0) / 16.0;
+    vec2 steps = vec2(pace.x * y.y - pace.y * y.x, x.x * pace.y - x.y * pace.x) / area;
+    vec3 u = (placeX * steps.x + placeY * steps.y) * uRelTick;
+    relFlowing = 1.0 / relStretch(u, sqrt(1.0 + dot(u, u)), place / max(length(place), 1.0e-6));
+}
+#define REL_FLOW(uv, flow, place) relFlow(uv, flow, place)
+float relSource() { return vRelSent * relFlowing; }
+)";
+constexpr char kPartsMotion[] = R"(
+in vec3 vRelPlace;
+in vec3 vRelMotion;
+#define REL_FLOW(uv, flow, place)
+vec3 relPlaceStep = vec3(0.0), relMotionStep = vec3(0.0);
+void relTexel(vec2 at) {
+    vec2 steps = relSteps(at);
+    relSeenStep = dFdx(vRelSeen) * steps.x + dFdy(vRelSeen) * steps.y;
+    relPlaceStep = dFdx(vRelPlace) * steps.x + dFdy(vRelPlace) * steps.y;
+    relMotionStep = dFdx(vRelMotion) * steps.x + dFdy(vRelMotion) * steps.y;
+}
+float relSource() {
+    vec3 u = vRelMotion + relMotionStep, p = vRelPlace + relPlaceStep;
+    return 1.0 / relStretch(u, sqrt(1.0 + dot(u, u)), p / max(length(p), 1.0e-6));
+}
+)";
+constexpr char kFragmentColors[] = R"(
+#define REL_TEXEL(uv, size) relTexel((uv) * vec2(size))
+#define REL_COLOR(c) relSeen(c, 1.0, 288.0, relSource() * relToEyes(vRelSeen + relSeenStep))
+#define REL_HAZE(c) relSeen(c, 1.0, 250.0, relToEyes(vRelSeen))
+#define REL_FOGGED(c, haze, fog) ((fog) > 0.0 ? mix(REL_COLOR(c), REL_HAZE(haze), fog) : REL_COLOR(c))
 )";
 constexpr char kSkyLibrary[] = R"(
 #define REL_SKY(d) relBoosted(-uRelMomentum, uRelGamma, d)
 #define REL_SKY_COLOR(c, d) relSeen(c, 1.0, 250.0, 1.0 / relStretch(-uRelMomentum, uRelGamma, d))
-#define REL_SUN_COLOR(c, sun, d) relSeen(c, sun, 5778.0, 1.0 / relStretch(-uRelMomentum, uRelGamma, d))
+uniform sampler2D uGalaxy;     // the Milky Way: how much light of 12000, 6000, 4000 and 2600 K comes from where (real_sky.hpp)
+uniform vec3 uGalaxyX, uGalaxyY, uGalaxyZ;  // the galaxy's own axes: to its middle, aside, to its north pole
+uniform vec4 uGalaxyUnit;      // what makes the light of each of them 1 at rest
+uniform float uAdapted;        // the eye gets used to the brightest thing in view: how much less it sees of all the rest
+float relSkyOctaves(vec3 d) { return -log2(relStretch(-uRelMomentum, uRelGamma, d)); }
+vec3 relHeaven(vec3 w, float dark, float octaves) {
+    // The cosmic background is as faint as it is: an eye that is used to the dark sees 33 million times less than one in the sun. So it is seen where it has been shifted to some 700 K.
+    vec3 light = exp2(24.98 * dark) * relEye(octaves - 6.72339, 3.0);
+    if (dark > 0.0) {
+        vec3 g = vec3(dot(uGalaxyX, w), dot(uGalaxyY, w), dot(uGalaxyZ, w));
+        vec4 c = textureLod(uGalaxy, vec2(atan(g.y, g.x) / 6.283185307 + 0.5, asin(clamp(g.z, -1.0, 1.0)) / 3.141592654 + 0.5), 0.0) * uGalaxyUnit * dark;
+        light += c.r * relEye(octaves + 5.380822, 3.0) + c.g * relEye(octaves + 4.380822, 3.0) + c.b * relEye(octaves + 3.795859, 3.0) + c.a * relEye(octaves + 3.174371, 3.0);
+    }
+    return light * uAdapted;
+}
+uniform float uRealSky;
+vec3 relSkyAll(vec3 color, float sun, vec3 moon, vec3 heaven, float octaves) {
+    // (The warmth of the air is shifted into view long before the cosmic background is, and would hide it for ever. The real sky is seen as from outside the air.)
+    vec3 white, light = relLight(color, uRealSky > 0.5 ? 0.0 : 1.0, 250.0, octaves, white);
+    light += sun * relEye(octaves, 4.0) + (pow(color + moon, vec3(2.2)) - pow(color, vec3(2.2))) * relEye(octaves, 5.0) + heaven;
+    float beam = relBeam(octaves);
+    return relFit(light * beam, white * beam);
+}
+#define REL_REAL_SKY (uRealSky > 0.5)
+#define REL_HEAVEN(w, dark, d) relHeaven(w, dark, relSkyOctaves(d))
+#define REL_SKY_ALL(c, sun, moon, heaven, d) relSkyAll(c, sun, moon, heaven, relSkyOctaves(d))
 )";
 
 void changed() { ++gFrame.revision; }
@@ -352,7 +491,7 @@ double jumpMomentum(double power, double gravity, double drag, double sideways) 
         for (int i = 0; i < 2000 && w > 0.0; ++i) {
             top += slow ? w / std::sqrt(1.0 + (w * w + across * across) / (c * c)) : w;
             w = (w - gravity) * drag;
-            across *= 0.91;
+            across *= slow ? 1.0 - 0.09 / std::sqrt(1.0 + (w * w + across * across) / (c * c)) : 0.91;
         }
         return top;
     };
@@ -366,6 +505,12 @@ double jumpMomentum(double power, double gravity, double drag, double sideways) 
     return high;
 }
 double coordinateFactorPerTick(double wx, double wy, double wz) { return coordinateFactor({wx * 20.0, wy * 20.0, wz * 20.0}, gSpeedOfLight); }
+double keptOfTick(double keep, double wx, double wy, double wz) { return enabled() ? 1.0 - (1.0 - keep) * coordinateFactorPerTick(wx, wy, wz) : keep; }
+Vec wayOfTick(double wx, double wy, double wz, bool rests) {
+    if (!enabled()) return {wx, wy, wz};
+    const double factor = coordinateFactorPerTick(wx, rests && wy < 0.0 ? 0.0 : wy, wz);
+    return {wx * factor, wy * factor, wz * factor};
+}
 
 Vec apparentPosition(const Vec& p, const Vec& beta) {
     const double g = gammaOf(length(beta)), r = length(p);
@@ -423,8 +568,12 @@ std::array<double, 3> seenColor(const std::array<double, 3>& linear, double glow
     const std::array<double, 3> hot = eye().glow(kelvin * d);
     const double shown = std::pow(d, 5.0 * (beamingStrength - 1.0));
     std::array<double, 3> out{};
-    for (std::size_t i = 0; i < 3; ++i) out[i] = (m[i][0] * linear[0] + m[i][1] * linear[1] + m[i][2] * linear[2] + glow * hot[i]) * shown;
-    fitToScreen(out);
+    double white = 0.0;
+    for (std::size_t i = 0; i < 3; ++i) {
+        out[i] = (m[i][0] * linear[0] + m[i][1] * linear[1] + m[i][2] * linear[2] + glow * hot[i]) * shown;
+        white = std::max(white, (m[i][0] + m[i][1] + m[i][2]) * shown);
+    }
+    fitToScreen(out, white);
     return out;
 }
 
@@ -434,14 +583,20 @@ const std::vector<float>& eyeTable() {
     if (madeFor == gInvisible) return table;
     madeFor = gInvisible;
     table.assign(static_cast<std::size_t>(kEyeColumns) * kEyeRows * 3, 0.0f);
+    // The sun's face is as bright to the eye as that of the black body of its temperature; the moon is counted next to itself at rest.
+    const auto brightness = [](const std::array<double, 3>& v) { return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+    const std::array<double, 3> sunHere = eye().shifted(1.0, realsky::sunlight), moonHere = eye().shifted(1.0, realsky::moonlight);
+    const double face = brightness(eye().glow(5772.0)) / brightness(sunHere);
     for (int x = 0; x < kEyeColumns; ++x) {
         const double d = std::exp2(x / 100.0 - 2.0);
         // (past two octaves up there is nothing left of the visible, and without the guess nothing at all)
         const Matrix m = d < 4.0 || gInvisible > 0.0 ? eye().seen(d) : Matrix{};
         const std::array<double, 3> hot = eye().glow(288.0 * d);
+        const std::array<double, 3> sun = eye().shifted(d, realsky::sunlight), moon = eye().shifted(d, realsky::moonlight);
         for (std::size_t i = 0; i < 3; ++i) {
-            for (std::size_t row = 0; row < 4; ++row) {
-                table[(row * static_cast<std::size_t>(kEyeColumns) + static_cast<std::size_t>(x)) * 3 + i] = static_cast<float>(row < 3 ? m[i][row] : hot[i]);
+            for (std::size_t row = 0; row < kEyeRows; ++row) {
+                table[(row * static_cast<std::size_t>(kEyeColumns) + static_cast<std::size_t>(x)) * 3 + i] =
+                    static_cast<float>(row < 3 ? m[i][row] : row == 3 ? hot[i] : row == 4 ? sun[i] * face : moon[i] / moonHere[i]);
             }
         }
     }
@@ -464,7 +619,7 @@ void setObserver(const Vec& beta) {
 }
 Vec observer() { return gFrame.beta; }
 
-void setSource(const Vec& beta, double distance) {
+void setSource(const Vec& beta, const Vec& middle) {
     const Vec b = clampBeta(beta);
     const double g = gammaOf(length(b));
     gFrame.sourceGamma = static_cast<float>(g);
@@ -472,7 +627,8 @@ void setSource(const Vec& beta, double distance) {
         gFrame.sourceBeta[i] = static_cast<float>(b[i]);
         gFrame.sourceMomentum[i] = static_cast<float>(b[i] * g);
     }
-    gFrame.sourceDistance = static_cast<float>(distance);
+    for (std::size_t i = 0; i < 3; ++i) gFrame.sourceMiddle[i] = static_cast<float>(middle[i]);
+    gFrame.sourceDistance = static_cast<float>(length(middle));
     changed();
 }
 void clearSource() {
@@ -480,6 +636,15 @@ void clearSource() {
     gFrame.sourceBeta = gFrame.sourceMomentum = {};
     gFrame.sourceGamma = 1.0f;
     gFrame.sourceDistance = -1.0f;
+    changed();
+}
+WithoutSource::~WithoutSource() {
+    if (saved_.sourceDistance < 0.0f) return;
+    gFrame.sourceBeta = saved_.sourceBeta;
+    gFrame.sourceMomentum = saved_.sourceMomentum;
+    gFrame.sourceMiddle = saved_.sourceMiddle;
+    gFrame.sourceGamma = saved_.sourceGamma;
+    gFrame.sourceDistance = saved_.sourceDistance;
     changed();
 }
 bool suspended() { return gSuspended > 0; }
@@ -507,14 +672,15 @@ std::string expandShader(const char* source, bool vertex, bool tessellated) {
     const std::size_t at = text.find(kMarker);
     if (at == std::string::npos) return text;
     const std::size_t end = text.find('\n', at);
-    const bool sky = text.compare(at, std::strlen("//#relativity-sky"), "//#relativity-sky") == 0;
+    const auto marked = [&](const char* marker) { return text.compare(at, std::strlen(marker), marker) == 0; };
+    const bool sky = marked("//#relativity-sky"), moved = marked("//#relativity-moved"), parts = moved || marked("//#relativity-parts");
     std::string library;
     if (!enabled()) {
-        library = vertex ? "#define REL_POSITION(p) (p)\n#define REL_MODEL(p) (p)" : "#define REL_COLOR(c) (c)\n#define REL_HAZE(c) (c)\n#define REL_SKY(d) (d)\n#define REL_SKY_COLOR(c, d) (c)\n#define REL_SUN_COLOR(c, sun, d) (c)";
+        library = vertex ? "#define REL_POSITION(p) (p)\n#define REL_MODEL(p) (p)" : "#define REL_TEXEL(uv, size)\n#define REL_FLOW(uv, flow, place)\n#define REL_COLOR(c) (c)\n#define REL_HAZE(c) (c)\n#define REL_FOGGED(c, haze, fog) mix(c, haze, fog)\n#define REL_SKY(d) (d)\n#define REL_SKY_COLOR(c, d) (c)\n#define REL_REAL_SKY false\n#define REL_HEAVEN(w, dark, d) vec3(0.0)\n#define REL_SKY_ALL(c, sun, moon, heaven, d) ((c) + (moon))";
     } else if (vertex) {
-        library = (tessellated ? std::string("#define REL_POSITION(p) (p)\n") : std::string(kBoostLibrary) + kVertexLibrary) + kModelLibrary;
+        library = (tessellated ? std::string("#define REL_POSITION(p) (p)\n") : std::string(kBoostLibrary) + kVertexLibrary + (parts ? kPartsVertexLibrary : "")) + kModelLibrary + (moved ? kMovedMotion : parts ? kCornerMotion : "");
     } else {
-        library = std::string(kBoostLibrary) + kFragmentLibrary + (sky ? kSkyLibrary : kFragmentVarying);
+        library = std::string(kBoostLibrary) + kFragmentLibrary + (sky ? std::string(kSkyLibrary) : std::string(kFragmentVarying) + (parts ? kPartsMotion : kOneMotion) + kFragmentColors);
     }
     text.replace(at, (end == std::string::npos ? text.size() : end) - at, library);
     return text;

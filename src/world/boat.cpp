@@ -1,6 +1,7 @@
 #include "falcon/world/boat.hpp"
 
 #include "player_internal.hpp"
+#include "falcon/util/relativity.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -222,15 +223,16 @@ void BoatBody::controlBoat(const BoatInput& in) {
 
 // Entity.move(SELF) for a boat (it cannot step up): the move that its box is let make, what stops it, and the speed that is lost against a wall or the ground.
 void BoatBody::move(const Level& level) {
-    const std::array<double, 3> allowed = collideAabb(level, boundingBox(), vx, vy, vz);
+    const relativity::Vec way = relativity::wayOfTick(vx, vy, vz, onGround);
+    const std::array<double, 3> allowed = collideAabb(level, boundingBox(), way[0], way[1], way[2]);
     if (allowed[0] * allowed[0] + allowed[1] * allowed[1] + allowed[2] * allowed[2] > 1.0E-7) {
         x += allowed[0];
         y += allowed[1];
         z += allowed[2];
     }
-    const bool xBlocked = !mthEqual(vx, allowed[0]), zBlocked = !mthEqual(vz, allowed[2]);
+    const bool xBlocked = !mthEqual(way[0], allowed[0]), zBlocked = !mthEqual(way[2], allowed[2]);
     horizontalCollision = xBlocked || zBlocked;
-    const bool verticalCollision = vy != allowed[1];
+    const bool verticalCollision = way[1] != allowed[1];
     onGround = verticalCollision && vy < 0.0;
     lastYd_ = vy;  // (AbstractBoat.checkFallDamage keeps the speed it had going into the ground)
     if (horizontalCollision) {

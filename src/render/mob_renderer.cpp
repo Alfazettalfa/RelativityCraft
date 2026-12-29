@@ -6,6 +6,7 @@
 #include "falcon/util/log.hpp"
 #include "falcon/util/relativity.hpp"
 #include "falcon/render/hand_renderer.hpp"
+#include "falcon/render/picture_flow.hpp"
 
 #include "entity_draw.hpp"
 #include "mob_anim.hpp"
@@ -189,6 +190,178 @@ void copyPose(EntityPart& dst, EntityPart& whole) {
     }
 }
 
+// A body while light is slow: posed at some moments of its past, so that each corner can be put where it was when ITS light left that arrives now. The light of a foot that
+// swings back towards you left at another moment than that of the tail, and with another velocity: nothing here takes the mob for one thing with one speed.
+class BodyPast {
+public:
+    BodyPast() = default;
+    // Whether a mob has kept as still as this over all the time whose light arrives now: then there is nothing to follow back, and it has no velocity. (What sways while it stands,
+    // a zombie's arms, is far too slow to be seen shifted.)
+    static bool still(const MobPast& past, const MobPose& now, double size) {
+        const double reach = std::ceil(2.0 * size / past.lightPerTick) + 1.0;
+        for (const double at : {-reach, -0.5 * reach, -1.0, 1.0, 0.5 * reach, reach}) {
+            MobPose then = now;
+            past.poseAt(past.seen + at, then);
+            const auto apart = [](float a, float b) { return std::abs(a - b) > 1.0e-3f; };
+            if (std::abs(then.position[0] - now.position[0]) + std::abs(then.position[1] - now.position[1]) + std::abs(then.position[2] - now.position[2]) > 1.0e-4) return false;
+            if (apart(then.bodyYaw, now.bodyYaw) || apart(then.headYaw, now.headYaw) || apart(then.headPitch, now.headPitch) || apart(then.walkPosition * then.walkSpeed, now.walkPosition * now.walkSpeed)) return false;
+            if (apart(then.action, now.action) || apart(then.flapTime, now.flapTime) || apart(then.swell, now.swell) || apart(then.death, now.death)) return false;
+        }
+        return true;
+    }
+    template <class Posed>
+    BodyPast(const MobPast& past, const MobPose& now, const std::array<double, 3>& eye, Posed&& posed) : light_(past.lightPerTick) {
+        // The poses are taken every `every` ticks, at the same ticks from one frame to the next, so that nothing jumps. (The legs of a runner need some ten ticks for a step.)
+        const double every = std::max(1.0, std::ceil(0.15 / light_));
+        step_ = every * light_;
+        const auto add = [&](double tick, bool first) {
+            Moment m;
+            MobPose pose = now, before = now, after = now;
+            past.poseAt(tick - every, before);
+            past.poseAt(tick, pose);
+            past.poseAt(tick + every, after);
+            const std::array<double, 3> came = way(before.position, pose.position), goes = way(pose.position, after.position);
+            // (Something that was carried faster than light was not moving but put elsewhere: an enderman.)
+            const bool comes = relativity::length(came) < step_;
+            m.goesOn = relativity::length(goes) < step_;
+            for (std::size_t i = 0; i < 3; ++i) m.velocity[i] = ((comes ? came[i] : 0.0) + (m.goesOn ? goes[i] : 0.0)) / (step_ * std::max(1, (comes ? 1 : 0) + (m.goesOn ? 1 : 0)));
+            m.middle = {pose.position[0] - eye[0], pose.position[1] - eye[1] + past.middle, pose.position[2] - eye[2]};
+            m.model = posed(pose, m.entity);
+            m.reach = (past.present - tick) * light_;
+            corners(m.model, m, m.body);
+            m.nearest = m.body.empty() ? 0.0 : 1.0e30;
+            for (const V3& p : m.body) {
+                const double r = std::sqrt(p.x * p.x + p.y * p.y + p.z * p.z);
+                m.nearest = std::min(m.nearest, r);
+                m.farthest = std::max(m.farthest, r);
+            }
+            moments_.insert(first ? moments_.begin() : moments_.end(), std::move(m));
+        };
+        double low = std::floor(past.seen / every) * every, high = low + every;
+        add(low, false);
+        add(high, false);
+        // As far back, and as far on, as the light of any corner asks for, and one more each way for the velocity there.
+        while (moments_.size() < 60 && moments_.front().farthest > moments_.front().reach) add(low -= every, true);
+        while (moments_.size() < 60 && moments_.back().nearest < moments_.back().reach) add(high += every, false);
+        add(low - every, true);
+        add(high + every, false);
+    }
+
+    // `out` holds the triangles of `layer` as collect() makes them (six corners a face): each is put where it is seen, with its velocity.
+    void place(const EntityPart* body, const EntityPart& layer, bool follows, std::vector<Vertex>& out) const {
+        std::vector<std::vector<V3>> own(body == &layer ? 0 : moments_.size());
+        std::vector<const std::vector<V3>*> at(moments_.size());
+        for (std::size_t k = 0; k < moments_.size(); ++k) {
+            if (body == &layer) {
+                at[k] = &moments_[k].body;
+            } else {
+                EntityPart worn = layer;
+                if (follows) copyPose(worn, moments_[k].model);
+                own[k].reserve(out.size() / 6 * 4);
+                corners(worn, moments_[k], own[k]);
+                at[k] = &own[k];
+            }
+            if (at[k]->size() * 6 != out.size() * 4) return;  // (cannot be: the faces are the same)
+        }
+        for (std::size_t face = 0; face * 6 < out.size(); ++face) {
+            constexpr std::array<std::size_t, 6> kCorner = {0, 1, 2, 0, 2, 3};
+            std::array<Vertex, 4> done{};
+            for (std::size_t i = 0; i < 4; ++i) seenCorner(at, face * 4 + i, done[i]);
+            for (std::size_t i = 0; i < 6; ++i) {
+                Vertex& v = out[face * 6 + i];
+                const Vertex& d = done[kCorner[i]];
+                v.x = d.x, v.y = d.y, v.z = d.z, v.mx = d.mx, v.my = d.my, v.mz = d.mz;
+            }
+        }
+    }
+
+private:
+    struct Moment {
+        mutable EntityPart model;  // (looked up in, which EntityPart::find does not do for a const one)
+        Xf entity;
+        std::array<double, 3> middle{};    // of the mob, from the eyes
+        std::array<double, 3> velocity{};  // ... over c
+        double reach = 0.0;                // how far light has come since
+        std::vector<V3> body;              // its corners, and how far off the nearest and the farthest are
+        double nearest = 0.0, farthest = 0.0;
+        bool goesOn = true;                // it moved from here to the next moment (and was not put elsewhere)
+    };
+
+    static std::array<double, 3> way(const std::array<double, 3>& a, const std::array<double, 3>& b) { return {b[0] - a[0], b[1] - a[1], b[2] - a[2]}; }
+
+    // The corners of something in the space of the model, at that moment: a body that moves is shorter along its way, by its Lorentz factor.
+    static void corners(const EntityPart& part, const Moment& m, std::vector<V3>& out) {
+        collectCorners(part, Xf{}, m.entity, out);
+        const std::array<double, 3>& v = m.velocity;
+        const double g = relativity::gammaOf(relativity::length(v)), shorter = g / (g + 1.0);  // (the second is (1 - 1 / g) / v^2)
+        if (g < 1.0 + 1.0e-12) return;
+        for (V3& p : out) {
+            const double along = (v[0] * (p.x - m.middle[0]) + v[1] * (p.y - m.middle[1]) + v[2] * (p.z - m.middle[2])) * shorter;
+            p.x -= v[0] * along;
+            p.y -= v[1] * along;
+            p.z -= v[2] * along;
+        }
+    }
+
+    // Over c, at moment k: the mean of what it was before and after.
+    template <class At>
+    std::array<double, 3> velocityAt(std::size_t k, const std::array<double, 3>& here, At&& at) const {
+        std::array<double, 3> sum{};
+        double parts = 0.0;
+        if (k > 0 && moments_[k - 1].goesOn) {
+            const std::array<double, 3> a = at(k - 1);
+            for (std::size_t i = 0; i < 3; ++i) sum[i] += here[i] - a[i];
+            parts += step_;
+        }
+        if (k + 1 < moments_.size() && moments_[k].goesOn) {
+            const std::array<double, 3> b = at(k + 1);
+            for (std::size_t i = 0; i < 3; ++i) sum[i] += b[i] - here[i];
+            parts += step_;
+        }
+        if (parts > 0.0) {
+            for (double& v : sum) v /= parts;
+        }
+        return sum;
+    }
+
+    void seenCorner(const std::vector<const std::vector<V3>*>& corners, std::size_t n, Vertex& out) const {
+        const auto lateness = [&](std::size_t k) {
+            const V3& p = (*corners[k])[n];
+            return std::sqrt(p.x * p.x + p.y * p.y + p.z * p.z) - moments_[k].reach;
+        };
+        // Its light left between the last moment whose light has come and the next one. (The first and the last are there for the velocity alone.)
+        std::size_t k = 1;
+        while (k + 3 < moments_.size() && lateness(k + 1) <= 0.0) ++k;
+        const V3 &a = (*corners[k])[n], &b = (*corners[k + 1])[n];
+        const V3 d = {b.x - a.x, b.y - a.y, b.z - a.z};
+        double part = 0.0;  // |a + part d| = reach - part step: the smaller root of slow part^2 - 2 half part + rest = 0
+        if (moments_[k].goesOn) {
+            const double r = moments_[k].reach, slow = step_ * step_ - (d.x * d.x + d.y * d.y + d.z * d.z), half = a.x * d.x + a.y * d.y + a.z * d.z + r * step_;
+            const double rest = r * r - (a.x * a.x + a.y * a.y + a.z * a.z), root = half + std::sqrt(std::max(half * half - slow * rest, 0.0));
+            part = root > 1.0e-12 ? std::clamp(rest / root, -0.5, 1.5) : 0.0;
+        }
+        const auto speed = [&](std::size_t at) {
+            const V3& p = (*corners[at])[n];
+            return velocityAt(at, {p.x, p.y, p.z}, [&](std::size_t i) { const V3& q = (*corners[i])[n]; return std::array<double, 3>{q.x, q.y, q.z}; });
+        };
+        const double mix = moments_[k].goesOn ? std::clamp(part, 0.0, 1.0) : 0.0;
+        const std::array<double, 3> v0 = speed(k), v1 = mix > 0.0 ? speed(k + 1) : v0;
+        relativity::Vec body{}, own{};
+        for (std::size_t i = 0; i < 3; ++i) {
+            body[i] = moments_[k].velocity[i] + (moments_[k + 1].velocity[i] - moments_[k].velocity[i]) * mix;
+            own[i] = v0[i] + (v1[i] - v0[i]) * mix - body[i];
+        }
+        // (What the limb adds is a momentum, like every push in the game: however fast the legs go, no foot outruns light.)
+        const relativity::Vec beta = relativity::carriedVelocity(body, own);
+        const double g = relativity::gammaOf(relativity::length(beta));
+        out.x = static_cast<float>(a.x + d.x * part), out.y = static_cast<float>(a.y + d.y * part), out.z = static_cast<float>(a.z + d.z * part);
+        out.mx = static_cast<float>(beta[0] * g), out.my = static_cast<float>(beta[1] * g), out.mz = static_cast<float>(beta[2] * g);
+    }
+
+    double light_ = 1.0, step_ = 1.0;  // how far light goes in a tick, and between two moments
+    std::vector<Moment> moments_;
+};
+
 // The armour picture of an item's material: the name it is made of, as the game's own files call the folder of pictures
 // ("golden_helmet" is gold, a turtle shell's is the scute, "leather" also gets the plain overlay drawn on top of the dyed colour).
 std::string armorMaterial(const std::string& item) {
@@ -313,6 +486,10 @@ std::unique_ptr<MobRenderer> MobRenderer::create(const ResourceManager& resource
     gl::VertexAttribPointer(1, 2, gl::FLOAT, 0, sizeof(Vertex), reinterpret_cast<const void*>(3 * sizeof(float)));
     gl::EnableVertexAttribArray(2);
     gl::VertexAttribPointer(2, 1, gl::FLOAT, 0, sizeof(Vertex), reinterpret_cast<const void*>(5 * sizeof(float)));
+    if (relativity::enabled()) {  // (the shader has no such input without)
+        gl::EnableVertexAttribArray(3);
+        gl::VertexAttribPointer(3, 3, gl::FLOAT, 0, sizeof(Vertex), reinterpret_cast<const void*>(6 * sizeof(float)));
+    }
     gl::BindVertexArray(0);
     return out;
 }
@@ -449,10 +626,8 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int v
     return entry;
 }
 
-void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::string& type, const MobPose& pose,
-                         const std::array<float, 3>& fogColor, const std::array<float, 2>& fogRange, const std::array<float, 2>& envFog, MobHands* hands) {
-    Loaded& loaded = load(type, pose.baby, pose.variant);
-    if (!loaded.ok) return;
+// The model of a mob in this pose, and where it stands (`entity`: from the model's space to the world's, from the camera).
+EntityPart MobRenderer::posed(const Loaded& loaded, const std::string& type, const MobPose& pose, const std::array<double, 3>& cam, Xf& entity) {
     EntityPart model = loaded.kind == 'S' && (pose.standFlags & 1) != 0 && loaded.small ? *loaded.small : loaded.model;  // posed on a copy
     if (loaded.kind == 'S') {  // ArmorStandModel.setupAnim: every part turned as the pose says; the sticks follow the body; arms and the base plate only when the flags say so
         const auto turn = [&](const char* name, const std::array<float, 3>& degrees) {
@@ -558,7 +733,6 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
     animateMobModel(type, model, pose);
     // (a baby is drawn at half its species' size: AgeableMob's scale, which the game applies to the whole model, the 1.501 drop included)
     const double k = static_cast<double>(loaded.scale) * static_cast<double>(pose.scale);
-    Xf entity;
     if (loaded.kind == 'B') {  // BoatRenderer: up by 0.375, turned about Y, rocking where it was hit, the model's y-down mirrored space flipped, and a quarter turn
         entity = mul(scaling({-1.0, -1.0, 1.0}), rotY(90.0 * static_cast<double>(kDegrees)));
         entity = mul(rotX(static_cast<double>(pose.boatShake) * static_cast<double>(kDegrees)), entity);
@@ -589,6 +763,15 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         entity = mul(rotY((180.0 - static_cast<double>(pose.bodyYaw)) * static_cast<double>(kDegrees)), entity);
     }
     entity = mul(translation({pose.position[0] - cam[0], pose.position[1] - cam[1], pose.position[2] - cam[2]}), entity);
+    return model;
+}
+
+void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::string& type, const MobPose& pose,
+                         const std::array<float, 3>& fogColor, const std::array<float, 2>& fogRange, const std::array<float, 2>& envFog, MobHands* hands, const MobPast* past) {
+    Loaded& loaded = load(type, pose.baby, pose.variant);
+    if (!loaded.ok) return;
+    Xf entity;
+    EntityPart model = posed(loaded, type, pose, cam, entity);
     if (hands != nullptr) {  // where the arms are, in the same form PlayerBodyRenderer hands its own over: what a held item is placed from
         const auto column = [](const Xf& f, std::array<double, 16>& out) {
             for (int c = 0; c < 3; ++c) {
@@ -608,9 +791,30 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         if (const EntityPart* leftArm = model.find("left_arm")) column(mul(root, partTransform(*leftArm)), hands->left);
     }
     const std::array<bool, 7> all = {true, true, true, true, true, true, true};
+    // The triangles of the body, or of something that follows it (a fleece, a piece of armour: `layer` in the pose of the body), with light on its way: every corner where
+    // its own light left it.
+    BodyPast seen;
+    if (past != nullptr) {
+        float width = 1.0f, height = 1.0f;
+        if (!sizeOf(type, width, height)) width = height = 2.0f;
+        if (BodyPast::still(*past, pose, static_cast<double>(width + height) * static_cast<double>(pose.scale))) past = nullptr;
+    }
+    std::optional<relativity::WithoutSource> each;  // (every corner has its own velocity then)
+    if (past != nullptr) each.emplace();
+    if (past != nullptr) seen = BodyPast(*past, pose, cam, [&](const MobPose& then, Xf& at) { return posed(loaded, type, then, cam, at); });
+    const auto gather = [&](const EntityPart& layer, bool follows, std::vector<Vertex>& out) {
+        if (follows && &layer != &model) {
+            EntityPart worn = layer;
+            copyPose(worn, model);
+            collect(worn, Xf{}, entity, all, out);
+        } else {
+            collect(layer, Xf{}, entity, all, out);
+        }
+        if (past != nullptr) seen.place(&model, layer, follows, out);
+    };
     std::vector<Vertex> vertices;
     vertices.reserve(1024);
-    collect(model, Xf{}, entity, all, vertices);
+    gather(model, true, vertices);
     if (vertices.empty()) return;
 
     gl::Enable(gl::DEPTH_TEST);
@@ -663,10 +867,8 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         const std::string picture = piece == 2 ? "humanoid_leggings" : "humanoid";  // (the leggings have a sheet of their own)
         const Texture2D* texture = armorTexture(picture, material);
         if (texture == nullptr) continue;
-        EntityPart worn = *layer;
-        copyPose(worn, model);
         std::vector<Vertex> list;
-        collect(worn, Xf{}, entity, all, list);
+        gather(*layer, true, list);
         const bool leather = material == "leather";
         draw(list, *texture, leather ? 0.627f : 1.0f, leather ? 0.396f : 1.0f, leather ? 0.251f : 1.0f);  // (0xA06540: undyed leather)
         if (leather) {
@@ -681,10 +883,8 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         }
         const Texture2D* texture = armorTexture("horse_body", pose.bodyArmor);
         if (loaded.bodyArmor && texture != nullptr) {
-            EntityPart worn = *loaded.bodyArmor;
-            copyPose(worn, model);
             std::vector<Vertex> list;
-            collect(worn, Xf{}, entity, all, list);
+            gather(*loaded.bodyArmor, true, list);
             const bool leather = pose.bodyArmor == "leather";
             draw(list, *texture, leather ? 0.627f : 1.0f, leather ? 0.396f : 1.0f, leather ? 0.251f : 1.0f);
             if (leather) {
@@ -694,7 +894,6 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
     }
     if (pose.saddled && loaded.saddle && loaded.saddleTexture) {
         EntityPart saddle = *loaded.saddle;
-        copyPose(saddle, model);
         if (!pose.ridden) {  // EquineSaddleModel: the reins hang only from a rider's hands
             if (EntityPart* headParts = saddle.find("head_parts")) {
                 headParts->children.erase(std::remove_if(headParts->children.begin(), headParts->children.end(),
@@ -703,14 +902,12 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
             }
         }
         std::vector<Vertex> list;
-        collect(saddle, Xf{}, entity, all, list);
+        gather(saddle, true, list);
         draw(list, *loaded.saddleTexture, 1.0f, 1.0f, 1.0f);
     }
     if (loaded.wool && loaded.woolTexture && !pose.sheared) {  // (a shorn sheep has nothing on its back to draw)
-        EntityPart fleece = *loaded.wool;
-        copyPose(fleece, model);
         std::vector<Vertex> list;
-        collect(fleece, Xf{}, entity, all, list);
+        gather(*loaded.wool, true, list);
         // The fleece is the sheep's dye (DyeColor's diffuse colour; whiteness of an undyed one is 0xF9FFFE).
         const float red = static_cast<float>((pose.woolColor >> 16) & 0xFFu) / 255.0f;
         const float green = static_cast<float>((pose.woolColor >> 8) & 0xFFu) / 255.0f;
@@ -719,7 +916,7 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
     }
     if (loaded.outer) {
         std::vector<Vertex> list;
-        collect(*loaded.outer, Xf{}, entity, all, list);
+        gather(*loaded.outer, false, list);
         gl::Enable(gl::BLEND);
         // (the shader writes an opaque alpha, so the shell is mixed by its own colour: what is behind shows through, tinted)
         gl::BlendFuncSeparate(gl::SRC_COLOR, gl::ONE_MINUS_SRC_COLOR, gl::ONE, gl::ZERO);
@@ -1096,7 +1293,8 @@ void MobRenderer::renderFlame(const Matrix4f& viewProj, const std::array<double,
         Vertex v[4];
         for (int i = 0; i < 4; ++i) {
             const V3 p = apply(place, {corner[i][0] * scale, corner[i][1] * scale, corner[i][2] * scale});
-            v[i] = {static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z), us[i], vs[i], 1.0f};
+            v[i] = {static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z), us[i], vs[i], 1.0f, 0.0f, 0.0f, 0.0f};
+            if (relativity::enabled()) v[i].my = static_cast<float>(flameRise(corner[i][1] * scale, 0.7) / relativity::speedOfLight());  // (hot gas: what moves shifts its colours)
         }
         vertices[which].insert(vertices[which].end(), {v[0], v[1], v[2], v[0], v[2], v[3]});
         left -= 0.45;

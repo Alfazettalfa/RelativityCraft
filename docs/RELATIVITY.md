@@ -24,28 +24,47 @@ They are Falcon's own: they need none of the game's files, and nothing is sent t
 
 ## What it does
 
-* **Movement.** The player's stored velocity is momentum over mass, `w = gamma v`. Keys, gravity and friction act on it exactly as in the game, with no
-  limit; the speed over the ground is `w / sqrt(1 + (w / c)^2)`, which is below `c` whatever the push. The same goes for the mobs.
+* **Movement.** The velocity of whatever moves is its momentum over its mass, `w = gamma v`: of the player and the mobs, and of arrows, thrown and dropped things, boats, carts, falling
+  blocks and lit TNT. Pushes add to it without a limit; the speed over the ground is `w / sqrt(1 + (w / c)^2)`, which is below `c` whatever the push. (An arrow leaves the bow with 60
+  blocks a second of momentum. With light at 20 that is 95 % of its speed.) What rubs is the speed: so walking, flying and the mobs have Minecraft's own top speeds wherever those are
+  slower than light, and only take longer to get there, the last bit of speed taking more and more momentum. Where they are not, one gets ever closer to light's speed. Flying at a
+  sprint is one constant force with nothing against it: the momentum grows by the same every tick, without an end.
+* **Nothing acts faster than light.** A click goes out to its block, a blow goes along the look and hits what it meets on its way, a chest opens when the sight of what is in it has come
+  back, and an explosion comes to near things first and to far ones later. A block that changes is felt by its neighbours a block's way of light later. Redstone follows from that alone: a
+  part looks at itself again when the light of a change has come to it, and sees the parts around it as they were when their light left. So a line of dust passes a signal on at the speed
+  of light, and so do rails, comparators and a tripwire. Only what is seen can be aimed at.
 * **Time.** The ticks of the world are world time. A second at the keyboard is a second of the player's own time, in which the world goes on for `gamma`
   seconds. Hunger, breath, burning, status effects and using items go by the player's clock; every mob has its own (`Mob::properTicks`).
 * **Where things are seen.** Every point is drawn where its light comes from for the moving eye (aberration). The terrain is cut up on the GPU
-  (tessellation), so straight edges bend. The crosshair aims at the block that is seen under it.
+  (tessellation), so straight edges bend. What moves is shorter along its way. The crosshair aims at the block that is seen under it.
 * **Light takes time.** Mobs, dropped items, arrows, fireballs, thrown potions and pearls, tridents, rockets, experience, boats, minecarts, falling blocks,
   lit TNT and the fishing bobber are drawn where they were when their light left, as they were then, and one that is gone is seen until its last light has
   come. A block that changes is seen to change when its light arrives. The light of a torch spreads over the blocks round it as fast as light does (and then
   has to come to you). Particles come into the picture when their light does.
+  A mob is not one thing with one speed: each corner of its body is followed back to the moment when its own light left, with the swing of the leg or the turn of the head it is on
+  (`BodyPast` in `src/render/mob_renderer.cpp`).
 * **Mobs see it that way too.** A mob chases, flees, aims at and looks at you, and at other mobs, where its own eyes see them. A blow at somebody who is no
   longer there misses.
 * **Colour and brightness.** One rule for everything: blocks, mobs, items, clouds, the sky, the sun. What looks (r, g, b) at rest sends out a spectrum, `r R(w) + g G(w)
   + b B(w)`, plus the glow of a black body of its temperature (288 K; the air 250 K, the sun 5778 K). Seen with the Doppler factor `d` that is `d^5` times the spectrum at `w d`, and the CIE 1931
   observer makes a colour of it. So a blue block that recedes turns teal, green, yellow, orange, red and then black, and a red one that comes at you orange,
-  yellow, green, blue, violet and then black. What moves by itself (a mob, a thrown block, an arrow) is shifted by its own motion as well as by yours.
-  Outside the visible (380 to 720 nm) things are black, since the game's pictures say nothing of it: `/relativity invisible 0.5` makes them half as bright there as
-  at its edge, which shows more of what lies ahead at high speed. From a Doppler factor of about 5 on, the heat of the ground is visible light.
-* **Jumping and flying.** A jump is as high as ever, however slow light is: the legs give the energy it takes. Flying goes by the flier's own clock. With no
+  yellow, green, blue, violet and then black. Every pixel of a picture, on blocks and mobs, is one thing with one place and one velocity, and is shifted by these: a leg that swings back is
+  redder than the one that comes forward. So is what you hold, by its swing. Outside the visible (380 to 720 nm) things are black, since the game's pictures say nothing of it:
+  `/relativity invisible 0.5` makes them half as bright there as at its edge, which shows more of what lies ahead at high speed. From a Doppler factor of about 5 on, the heat of the ground
+  is visible light. What gets brighter than the screen is bent towards the brightest it has, as film does it, so that a picture is not lost in one flat colour.
+* **Fire.** The gas in a flame rises, 6.84 m/s times the root of the height as it does over any fire (McCaffrey 1979), and flickers as the picture does: where each pixel has gone in the
+  next picture is found by comparing them. Look down into a fire.
+* **The sun and the moon** shine with their measured spectra: the TSIS-1 solar spectrum, and that times what lunar soil from Apollo 16 sends back of it.
+* **The real sky** (off unless chosen: "Real Stars and Milky Way" in the menu, `relativity_real_sky:true`). 7000 stars of the Yale Bright Star Catalogue where they are, each a black body
+  of the temperature its colour tells; 14,000 fainter ones; the Milky Way, summed up along each line of sight from a model of the galaxy (discs of hot and of cool stars, a bar, dust in
+  clouds); and the cosmic background at 2.7255 K. All of it stays a black body however it is shifted, and dust that dims by 1 / wavelength turns the light of one into that of a cooler one, so
+  the shift is exact. The background becomes visible at a Doppler factor of some 350, which takes 99.998 % of the speed of light, as a disc straight ahead that is never
+  larger than the full moon (use the zoom key, Z, and fly steeply upwards: this little disc holds a third of all there is to see, and in a level flight the ground is half of that). Soon it is a thousand times brighter than all the stars, and
+  the eye, which gets used to the brightest thing in view, sees nothing else. This sky is seen as from outside the air, whose own warmth would hide the background.
+* **Jumping and flying.** A jump is as high as ever, however slow light is: the legs give the energy it takes. With no
   top speed (`/relativity coast on`) the rocket pushes with a constant force that is felt aboard, which adds rapidity at a constant rate: 76 % of the speed of light after one second of yours, 99.94 % after four.
 
-The formulas are in `src/util/relativity.cpp`, the clocks in `src/game/game_session_relativity.cpp`, the trails of moving things in
+The formulas are in `src/util/relativity.cpp`, the sky in `src/util/real_sky.cpp`, what is on its way in `src/game/game_session_causality.cpp` and `src/world/redstone.cpp`, the clocks in `src/game/game_session_relativity.cpp`, the trails of moving things in
 `include/falcon/game/light_trails.hpp`, what mobs see in `src/world/mob_senses.cpp`, and the delayed blocks in `src/render/world_renderer_slow_light.cpp`.
 
 ## Very near the speed of light
@@ -64,8 +83,11 @@ It works up to 99.9999999999 % (a Lorentz factor of 700,000); past that the numb
 * A texel is three numbers and not a spectrum, and many spectra look alike. The one used is the plainest: red, green and blue share the visible light among them. A screen cannot show a colour as pure as a spectral
   one, nor brighter than white: white is added, or it is drawn as bright as it goes, in its own hue.
 * The light that falls on a moving thing is not shifted on its way there, only on its way from there to you.
-* What you do to a block happens at once, though you only see it later; nothing carries your push there at the speed of light. Sound is not delayed.
-* A blow, a push or an explosion works at once on what is near it. You hit a mob where it is, not where you see it: aim ahead of one that runs.
+* Some things still act at once: a right click on an animal, a boat or a frame (3 blocks off at most), commands, what an enderman and a portal do, and the pull on experience. A piston
+  moves its row of blocks as one stiff piece, when its push could have gone to the far end and back; a door is one thing though it is two blocks. With a light slower than 4 blocks a second
+  water flows faster than it. Sound is not delayed.
+* What you hold is drawn where it is and not where its light left it. A dropped item's slow turning does not shift its colours, its flight does.
+* The stars of the Milky Way that are not in the catalogue, its dust clouds and its arms are a model with chance in it, not a map.
 * On a server time dilation is off (its clock is its own), other players and its mobs are drawn as it reports them, and it may object to the movement.
 * OpenGL only: the game uses it while relativity is on. The far terrain (LODs) is off, and shader packs are not adapted.
 * Faces are not merged while it is on (a face of many blocks could not bend), so there is more to draw. The sections are drawn one call each: many of them cut up on the GPU

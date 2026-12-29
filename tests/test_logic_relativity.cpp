@@ -2,6 +2,8 @@
 // player's and the mobs' momentum and clocks.
 #include "falcon/game/light_trails.hpp"
 #include "falcon/render/camera.hpp"
+#include "falcon/render/picture_flow.hpp"
+#include "falcon/util/real_sky.hpp"
 #include "falcon/util/relativity.hpp"
 #include "falcon/world/block_registry.hpp"
 #include "falcon/world/chunk.hpp"
@@ -82,6 +84,9 @@ void testColours() {
     }
     const auto away = seen(white, 0.8), towards = seen({0.05, 0.05, 0.05}, 1.15);
     LCHECK(away[0] > away[2] && away[1] < 0.8 && towards[2] > towards[0] && towards[1] > 0.05);  // dimmer and redder; brighter and bluer
+    // What comes on gets brighter, but not all of it at once as bright as the screen can: a light patch and a dark one still differ.
+    const auto dark = seen({0.2, 0.15, 0.12}, 1.2), light = seen({0.4, 0.3, 0.24}, 1.2);
+    LCHECK(dark[1] > 0.15 && light[1] > 1.15 * dark[1] && light[1] <= 1.0);
     // Its own heat is shifted into view: dull red first, white and then blue far ahead. The sun is a black body and nothing else.
     const auto warm = seen({0, 0, 0}, 6.0), hot = seen({0, 0, 0}, 60.0);
     LCHECK(warm[0] > 0.02 && warm[0] > 1.5 * warm[1] && warm[1] > warm[2] && hot[2] > 0.99 && hot[0] < hot[1]);
@@ -148,28 +153,26 @@ Level stoneWorld() {
 // Walking for five seconds with the forward key down: the momentum is the one there is without relativity, the speed is it over gamma.
 void testMomentum() {
     const Level level = stoneWorld();
-    const auto walk = [&](double light, double strength) {
+    const auto walk = [&](double light, double strength, int ticks) {
         rel::setSpeedOfLight(light);
         Player player;
         player.setPosition(0.5, 0.0, 0.5);
         player.attributes.movementSpeed *= strength;
         PlayerInput keys;
         keys.forward = true;
-        for (int i = 0; i < 60; ++i) player.tick(keys, level);
+        for (int i = 0; i < ticks; ++i) player.tick(keys, level);
         const double speed = player.coordinateVelocity[2] * 20.0;
         LCHECK(near(speed, (player.z - player.zo) * 20.0, 1.0e-6));
         rel::setSpeedOfLight(0.0);
         return speed;
     };
-    for (const double strength : {1.0, 6.0}) {
-        const double classical = walk(0.0, strength);
-        LCHECK(classical > 4.0);
-        for (const double light : {100.0, 10.0, 4.0, 1.0}) {
-            const double speed = walk(light, strength);
-            LCHECK(speed < light);
-            LCHECK(near(speed, classical / std::sqrt(1.0 + classical * classical / (light * light)), 1.0e-3));
-        }
-    }
+    // The top speed is Minecraft's own, wherever that is slower than light; where it is not, the walker gets ever closer to light's. The last of it takes longer the slower light is.
+    const double classical = walk(0.0, 1.0, 200);
+    LCHECK(classical > 4.0 && classical < 5.0);
+    for (const double light : {1000.0, 20.0, 10.0, 6.0}) LCHECK(near(walk(light, 1.0, 200), classical, 1.0e-3));
+    LCHECK(walk(6.0, 1.0, 4) < 0.9 * walk(0.0, 1.0, 4) && walk(1000.0, 1.0, 4) > 0.999 * walk(0.0, 1.0, 4));
+    LCHECK(walk(4.0, 1.0, 100) > 0.9 * 4.0 && walk(4.0, 1.0, 200) > walk(4.0, 1.0, 100) && walk(4.0, 1.0, 200) < 4.0);
+    LCHECK(walk(1.0, 6.0, 200) > 0.999 && walk(1.0, 6.0, 200) < 1.0);
 }
 
 void testMobClock() {
@@ -355,24 +358,77 @@ void testRocket() {
     }
 }
 
-// The game's usual flight: the same top momentum and the same way there by the flier's own clock, however slow light is.
+// The game's usual flight: the same top speed wherever that is slower than light. At a sprint it is one constant force: the momentum grows by the same every tick, without an end.
 void testUsualFlight() {
     PlayerInput ahead, none;
     ahead.forward = true;
-    double top = 0.0, half = 0.0;
-    for (const double c : {1.0e6, 20.0, 5.0, 1.0}) {
+    double top = 0.0;
+    for (const double c : {1.0e6, 100.0, 20.0, 13.0}) {
         Flight f(c);
-        f.fly(ahead, 0.5);
-        const double at = f.momentum();
-        f.fly(ahead, 5.0);
-        if (c > 1.0e5) {
-            top = f.momentum();
-            half = at;
-        }
-        LCHECK(top > 9.0 && top < 12.0 && near(f.momentum() / top, 1.0, 0.06) && near(at / half, 1.0, 0.12));
-        f.fly(none, 3.0);
+        f.fly(ahead, 12.0);
+        const double speed = f.beta() * c;
+        if (top == 0.0) top = speed;
+        LCHECK(speed > 9.0 && speed < 12.0 && near(speed, top, 2.0e-2));
+        f.fly(none, 4.0);
         LCHECK(f.momentum() < 0.1);
     }
+    for (const double c : {20.0, 5.0, 1.0}) {
+        Flight f(c);
+        const auto tick = [&](int n) {
+            for (int i = 0; i < n; ++i) {
+                f.player.sprinting = true;
+                f.player.tick(ahead, f.level);
+                f.player.x = f.player.z = 0.5;
+                f.player.y = 100.0;
+            }
+        };
+        tick(10);
+        const double one = f.momentum();
+        tick(100);
+        const double two = f.momentum();
+        tick(100);
+        const double three = f.momentum();
+        LCHECK(two > one + 20.0 && near(three - two, two - one, 1.0e-3));  // the same push every tick
+        LCHECK(f.beta() > 0.99 && f.beta() < 1.0);
+        f.player.sprinting = false;
+        f.fly(none, 6.0);
+        LCHECK(f.momentum() < 0.1);
+    }
+}
+
+// Nothing that flies goes faster than light: an arrow leaves the bow with 60 blocks a second of momentum.
+void testArrows() {
+    Level level = stoneWorld();
+    for (const double c : {0.0, 100.0, 20.0, 5.0}) {
+        rel::setSpeedOfLight(c);
+        Mobs mobs(MobsHost{}, 7);
+        mobs.shoot(Projectile::Kind::Arrow, 0.5, 40.0, 0.5, 0.0, 0.0, 3.0, 2.0f, 0);
+        MobTick in;
+        in.level = &level;
+        in.spawnMobs = false;
+        in.renderDistance = in.simulationDistance = 16;
+        mobs.tick(in);
+        LCHECK(mobs.projectiles().size() == 1);
+        const Projectile& p = mobs.projectiles().front();
+        const double way = std::hypot(p.x - p.xo, p.y - p.yo, p.z - p.zo) * 20.0;
+        LCHECK(near(way, c == 0.0 ? 60.0 : 60.0 / std::sqrt(1.0 + 3600.0 / (c * c)), 1.0e-6));
+        for (int i = 0; i < 400 && !mobs.projectiles().empty() && mobs.projectiles().front().stuck == 0; ++i) {
+            mobs.tick(in);
+            if (!mobs.projectiles().empty() && c > 0.0) {
+                const Projectile& q = mobs.projectiles().front();
+                LCHECK(std::hypot(q.x - q.xo, q.y - q.yo, q.z - q.zo) * 20.0 < c);
+            }
+        }
+        // It stuck in the ground, just short of it, still pointing the way it flew.
+        LCHECK(!mobs.projectiles().empty() && mobs.projectiles().front().stuck > 0);
+        if (!mobs.projectiles().empty()) {
+            const Projectile& q = mobs.projectiles().front();
+            LCHECK(q.y >= 0.0 && q.y < 0.01 && q.heading[1] < 0.0 && q.heading[2] > 0.0);
+        }
+    }
+    rel::setSpeedOfLight(0.0);
+    const rel::Vec same = rel::wayOfTick(1.0, -2.0, 3.0);
+    LCHECK(same[0] == 1.0 && same[1] == -2.0 && same[2] == 3.0 && rel::keptOfTick(0.91, 1.0, 2.0, 3.0) == 0.91);
 }
 
 // However slow light is a jump clears a block, from a standing start against it and at a run, and is no higher than ever; and two taps on space start to fly.
@@ -492,6 +548,81 @@ void testStraight() {
 
 }  // namespace
 
+// The real sky: the tables, and the stars where they are.
+void testSky() {
+    namespace sky = falcon::realsky;
+    const double pi = 3.14159265358979;
+    const auto dot = [](const std::array<double, 3>& a, const std::array<double, 3>& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+    // The sun: 1361 W / m^2 in all, the most of it a nanometre in the green-blue, and like a black body of its temperature where it is not measured.
+    double all = 0.0, best = 0.0, at = 0.0;
+    for (double w = 120.0; w < 20000.0; w += 1.0) {
+        const double light = sky::sunlight(w);
+        all += light;
+        if (light > best) best = light, at = w;
+    }
+    LCHECK(all > 1330.0 && all < 1390.0 && at > 440.0 && at < 510.0);
+    // The moon sends back more of the red than of the blue.
+    LCHECK(sky::moonlight(700.0) / sky::sunlight(700.0) > 1.3 * sky::moonlight(420.0) / sky::sunlight(420.0));
+    // Sirius is the brightest star, 10000 K, 6 h 45 min and -16.7 degrees; the middle of the galaxy is highest at midsummer's midnight, opposite the sun.
+    const auto stars = sky::stars();
+    LCHECK(stars.size() > 20000 && stars[0].light > 3.5f && stars[0].kelvin > 9000.0f && stars[0].kelvin < 11000.0f);
+    const auto sirius = sky::direction(6.7525 / 12.0 * pi, -16.716 / 180.0 * pi);
+    LCHECK(std::abs(static_cast<double>(stars[0].x) - sirius[0]) < 1.0e-3 && std::abs(static_cast<double>(stars[0].y) - sirius[1]) < 1.0e-3 && std::abs(static_cast<double>(stars[0].z) - sirius[2]) < 1.0e-3);
+    const auto m = sky::toGalaxy();
+    const std::array<double, 3> middle = {m[0], m[1], m[2]}, aside = {m[3], m[4], m[5]}, pole = {m[6], m[7], m[8]};
+    LCHECK(middle[1] < -0.8 && middle[2] > 0.4 && std::abs(dot(middle, pole)) < 1.0e-3 && std::abs(dot(aside, pole)) < 1.0e-9 && std::abs(dot(aside, aside) - 1.0) < 1.0e-3);
+    const auto deneb = sky::direction(20.6905 / 12.0 * pi, 45.2803 / 180.0 * pi);  // (galactic longitude 84.3, latitude 2.0)
+    LCHECK(std::abs(std::atan2(dot(aside, deneb), dot(middle, deneb)) - 84.28 / 180.0 * pi) < 0.01 && std::abs(std::asin(dot(pole, deneb)) - 2.0 / 180.0 * pi) < 0.01);
+    // Every star is over a band that is brightest near the middle, and dark at the poles.
+    const auto band = sky::milkyWay(96, 48);
+    const auto light = [&](int x, int y) {
+        float sum = 0.0f;
+        for (int i = 0; i < 4; ++i) sum += band.rgba[static_cast<std::size_t>((y * 96 + x) * 4 + i)];
+        return sum;
+    };
+    LCHECK(light(48, 21) > 5.0f * light(48, 2) && light(48, 21) > 3.0f * light(2, 24) && light(10, 24) > 1.5f * light(10, 46));
+    // The rows of the shaders' table: the sun at rest is as bright as a black body of 5772 K, the moon is itself.
+    const std::vector<float>& table = rel::eyeTable();
+    const auto eyeAt = [&](std::size_t row, std::size_t column, std::size_t i) { return static_cast<double>(table[(row * rel::kEyeColumns + column) * 3 + i]); };
+    const std::size_t sun = static_cast<std::size_t>(std::lround((std::log2(5772.0 / 288.0) + 2.0) * 100.0));
+    LCHECK(near(eyeAt(4, 200, 1), eyeAt(3, sun, 1), 0.06) && near(eyeAt(4, 200, 0), eyeAt(3, sun, 0), 0.1));
+    for (std::size_t i = 0; i < 3; ++i) LCHECK(near(eyeAt(5, 200, i), 1.0, 1.0e-6));
+    // Far ahead the sun goes the way of a black body: bright and blue. The cosmic background, 2.7 K, is as bright as the Milky Way to an eye in the dark at some 270 times that.
+    LCHECK(eyeAt(4, 500, 2) > eyeAt(4, 500, 0));
+    const auto cold = [&](double d) { return std::exp2(24.98) * eyeAt(3, static_cast<std::size_t>(std::max(0.0, (std::log2(2.7255 * d / 288.0) + 2.0) * 100.0)), 0); };
+    LCHECK(cold(150.0) < 0.001 && cold(350.0) > 0.05);
+}
+
+// What a picture shows moving is found again: a pattern two pixels higher in the next picture, one to the left in another.
+void testFlow() {
+    std::mt19937 random(5);
+    Image one, up, left;
+    one.width = one.height = up.width = up.height = left.width = left.height = 16;
+    for (int i = 0; i < 16 * 16; ++i) {
+        const bool there = random() % 5 != 0;
+        for (int k = 0; k < 3; ++k) one.rgba.push_back(static_cast<unsigned char>(random() % 256));
+        one.rgba.push_back(there ? 255 : 0);
+    }
+    up.rgba = left.rgba = one.rgba;
+    const auto copy = [&](Image& to, int dx, int dy) {
+        for (int y = 0; y < 16; ++y) {
+            for (int x = 0; x < 16; ++x) {
+                const int fx = std::clamp(x - dx, 0, 15), fy = std::clamp(y - dy, 0, 15);
+                for (int k = 0; k < 4; ++k) to.rgba[static_cast<std::size_t>((y * 16 + x) * 4 + k)] = one.rgba[static_cast<std::size_t>((fy * 16 + fx) * 4 + k)];
+            }
+        }
+    };
+    copy(up, 0, -2);
+    copy(left, -1, 0);
+    const auto rises = pictureFlow(one, up), goes = pictureFlow(one, left), stays = pictureFlow(one, one);
+    for (int y = 5; y < 13; ++y) {
+        for (int x = 4; x < 12; ++x) {
+            const auto i = static_cast<std::size_t>(y * 16 + x);
+            LCHECK(std::abs(rises[i][1] + 2.0f) < 0.2f && std::abs(rises[i][0]) < 0.2f && std::abs(goes[i][0] + 1.0f) < 0.2f && std::abs(goes[i][1]) < 0.2f && stays[i][0] == 0.0f && stays[i][1] == 0.0f);
+        }
+    }
+}
+
 void testRelativity() {
     installBlockRegistry(BlockRegistry::makeMinimal());
     testOptics();
@@ -504,7 +635,10 @@ void testRelativity() {
     testTrails();
     testRocket();
     testUsualFlight();
+    testArrows();
     testEyes();
     testJumps();
     testStraight();
+    testSky();
+    testFlow();
 }

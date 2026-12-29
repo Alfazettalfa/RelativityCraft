@@ -16,6 +16,7 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include <cstdint>
 
 namespace falcon {
 namespace worldgen {
@@ -76,6 +77,8 @@ public:
     // green; on again puts the game's dark_cutout leaves back. Main thread, with a GL context.
     void setSolidLeaves(bool solid);
     void animate(double ticks);
+    [[nodiscard]] int flowOf(int layer) const override;
+    [[nodiscard]] bool anyFlows() const override { return flowCount_.load(std::memory_order_acquire) > 0; }
     void bindTextures(unsigned unit) const;
     [[nodiscard]] std::size_t gpuBytes() const { return array_.gpuBytes(); }
     // The pictures themselves (the block texture array): what draws a particle's bits of a block, and anything else that samples a block picture outside the chunks.
@@ -174,7 +177,13 @@ private:
         std::vector<int> order, ticks;
         int total = 0;
         int shown = -1;
+        int flow = 0;                                  // its number among the pictures of what moves (flowOf)
+        std::vector<std::vector<unsigned char>> flows;  // per frame of `order`: where each pixel goes until the next, for the shader (relativity.hpp)
     };
+    static constexpr int kMostFlows = 31;
+    mutable std::array<std::atomic<std::uint16_t>, kMostFlows> flowLayers_{};  // the layer of each, and one
+    mutable std::atomic<int> flowCount_{0};
+    unsigned flowTexture_ = 0;
     mutable std::vector<Animation> animations_;
     mutable std::atomic<bool> pendingFlag_{false};
     TextureArray2D array_;

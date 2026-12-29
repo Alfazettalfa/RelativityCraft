@@ -19,6 +19,7 @@
 #include "falcon/world/terrain.hpp"
 #include "falcon/world/decoration.hpp"
 #include "falcon/worldgen/overworld_generator.hpp"
+#include "falcon/util/real_sky.hpp"
 
 #include <algorithm>
 #include <array>
@@ -32,6 +33,8 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include <future>
+#include <utility>
 
 namespace falcon {
 namespace jvm {
@@ -285,10 +288,15 @@ public:
     // when the pack has one (IrisObject::Entities for something lying in the world or on another player).
     // `fogColor`/`fogRange`/`envFog`: the camera's fog, so a dropped item at the render distance or under water fades like the world
     // (the hand of a first-person view is at the camera, where the fog never reaches it anyway).
+    // `swung` is for something the player swings while light is slow: how fast each point of it moves shifts its colours (util/relativity.hpp).
+    struct Swung {
+        Matrix4f view;    // from the space `model` puts it in to the screen
+        Matrix4f motion;  // from the model's space to the velocity there, over c and times its Lorentz factor
+    };
     void drawHeld(const Matrix4f& mvp, const Matrix4f& model, IrisObject packKind, const std::vector<MeshVertex>& vertices,
                   const std::array<float, 3>& fogColor = {0.0f, 0.0f, 0.0f}, const std::array<float, 2>& fogRange = {1.0e9f, 2.0e9f},
                   const std::array<float, 2>& envFog = {1.0e9f, 2.0e9f}, const TextureArray2D* texture = nullptr,
-                  const EntitySheet* sheet = nullptr);
+                  const EntitySheet* sheet = nullptr, const Swung* swung = nullptr);
     // The quads with a picture on them (the clouds, the rain, a mob's shadow), for something else that draws into the world with its own matrix: a
     // text display pushes the font's glyph quads through it, one billboard at a time (begin, the quads, end).
     [[nodiscard]] SpriteRenderer& sprites() { return sprites_; }
@@ -505,8 +513,11 @@ public:
         slowClock_ = clock;
         slowEye_ = eye;
     }
+    void setRealSky(bool on) { realSky_ = on; }  // the stars, the Milky Way and the cosmic background as they are (only while light is slow)
     void setSlowClock(double clock) { slowClock_ = clock; }
     [[nodiscard]] std::size_t unseenEdits() const;
+    // What is seen to stand there: while light is slow a block that has changed is still seen as it was until the light of the change arrives.
+    [[nodiscard]] Block blockAsSeen(int x, int y, int z) const;
     // How many chunks out from the player everything is made and has its meshes: what limits how fast the world may go by.
     [[nodiscard]] int readyRadius() const;
     [[nodiscard]] bool settled();  // ... and nothing is being made, lit or meshed any more
@@ -579,6 +590,24 @@ private:
     TerrainUniforms uni_, uniSolid_;
     // With relativity: the same two without the stages that bend the triangles, for the sections whose triangles all stay whole (relativity::staysStraight).
     ShaderProgram straight_, straightSolid_;
+    ShaderProgram swung_;  // ... and for what the player swings
+    TerrainUniforms uniSwung_;
+    gl::GLint uSwungMotion_ = -1;
+    bool swungReady_ = false;
+    void ensureSwungProgram();
+    // The real sky in place of Minecraft's stars (util/real_sky.hpp), while light is slow.
+    bool realSky_ = false;
+    std::future<std::pair<realsky::MilkyWay, std::vector<realsky::Star>>> heavens_;
+    ShaderProgram stars_;
+    gl::GLuint galaxyTex_ = 0, starVao_ = 0, starVbo_ = 0;
+    int starCount_ = 0;
+    gl::GLint skyReal_ = -1, skyGalaxy_ = -1, skyGalaxyUnit_ = -1;
+    std::array<gl::GLint, 3> skyAxes_{-1, -1, -1};
+    bool realSkyReady();
+    static float glowAtRest(double kelvin);
+    void drawStars(const Matrix4f& viewProj, int width, int height, float adapted);
+    static float eyeAdapted(const std::array<float, 3>& forward, float halfDiagonal, float dark);
+    gl::GLint skyAdapted_ = -1;
     TerrainUniforms uniStraight_, uniStraightSolid_;
     bool straightReady_ = false;
     std::vector<unsigned char> staysStraight_;  // for each of visible_

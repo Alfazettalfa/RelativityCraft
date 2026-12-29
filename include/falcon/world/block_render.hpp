@@ -122,6 +122,9 @@ class BlockRenderProvider {
 public:
     virtual ~BlockRenderProvider() = default;
     [[nodiscard]] virtual const StateRender& render(Block block) const = 0;
+    // The number (1 to 31) of the picture layer among those whose moving picture is of something that moves itself, a fire's gas: 0 for any other.
+    [[nodiscard]] virtual int flowOf(int /*layer*/) const { return 0; }
+    [[nodiscard]] virtual bool anyFlows() const { return false; }
     // The colour (0xRRGGBB) a tinted face of this state has at a world position.
     [[nodiscard]] virtual std::uint32_t tintColor(const StateRender&, int /*x*/, int /*y*/, int /*z*/) const { return 0xFFFFFF; }
     // The tint colours of the columns of the section whose corner is at world y `originY` and whose chunk is the middle one of

@@ -10,6 +10,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -19,6 +20,9 @@
 namespace falcon {
 
 class ResourceManager;
+namespace entity_draw {
+struct Xf;
+}
 
 // How a mob stands and moves this frame.
 struct MobPose {
@@ -66,6 +70,15 @@ struct MobPose {
     std::string mainHand;
 };
 
+// Where a mob has been, while light is slow (util/relativity.hpp): what is seen of a foot left it at another moment than what is seen of the tail. In ticks of the world.
+struct MobPast {
+    double present = 0.0;       // now
+    double seen = 0.0;          // when the light left the middle of it that arrives now: `pose` is of then
+    double lightPerTick = 1.0;  // blocks
+    double middle = 0.0;        // how high its middle is over its feet
+    std::function<void(double tick, MobPose& pose)> poseAt;  // puts what moves of a pose to how it was
+};
+
 // Where a mob's arms are this frame (the same 4x4 column-major form BodyHands carries), so a held item can be put in the hand.
 struct MobHands {
     std::array<double, 16> right{};
@@ -94,9 +107,9 @@ public:
     [[nodiscard]] static bool attackable(const std::string& type);
 
     // Draws a mob into the frame that was just drawn; `viewProj` is that frame's view and projection, `cam` where its camera is. Nothing happens for a type that is not supported
-    // or whose files are missing.
+    // or whose files are missing. With a `past` every corner is drawn where its own light left it, and coloured by its own velocity (and there is no source for the shaders to set).
     void render(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::string& type, const MobPose& pose,
-                const std::array<float, 3>& fogColor, const std::array<float, 2>& fogRange, const std::array<float, 2>& envFog, MobHands* hands = nullptr);
+                const std::array<float, 3>& fogColor, const std::array<float, 2>& fogRange, const std::array<float, 2>& envFog, MobHands* hands = nullptr, const MobPast* past = nullptr);
     // One box of a model a mod supplied (world/mod_entity.hpp's ModModelPart, turned into an EntityPart by modEntityPart): drawn the way a mob's own
     // parts are, at `position` (the feet), turned by `yaw` (degrees, 0 faces south) and sized by `scale`, with its picture and its tint. `light` is
     // the colour where it stands, and `hurt` (0..1) the red of a blow just taken. A model of several boxes is several calls, one per picture and tint;
@@ -161,6 +174,7 @@ private:
     };
     // The model and picture of a type, or of a baby of it ("<model>_baby", drawn at half the size).
     Loaded& load(const std::string& type, bool baby, int variant);
+    static EntityPart posed(const Loaded& loaded, const std::string& type, const MobPose& pose, const std::array<double, 3>& cam, entity_draw::Xf& entity);
     // One of the armour layers of a model (the game's "minecraft:<model>#helmet" ...), read the first time a mob of that type wears that piece.
     // Null when the game's model file has no such layer.
     const EntityPart* armorLayer(Loaded& loaded, const std::string& type, std::size_t piece, const std::string& armorItem);

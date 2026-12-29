@@ -1031,6 +1031,13 @@ SectionMesh meshSection(const SectionNeighborhood& around, const BlockRenderProv
     if (anyShape) m.fluidSurfaces();
     if (anyShape) m.shapes();
     m.cubeFaces(cubes);
+    if (models.anyFlows()) {
+        for (std::vector<MeshVertex>* list : {&mesh.opaque, &mesh.cutout, &mesh.translucent}) {
+            for (MeshVertex& v : *list) {
+                if (const int flow = models.flowOf(v.layer); flow > 0) v.unused1 = static_cast<std::uint8_t>(flow << 3);
+            }
+        }
+    }
     return mesh;
 }
 

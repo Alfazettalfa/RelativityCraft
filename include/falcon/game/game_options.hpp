@@ -126,6 +126,7 @@ struct GameOptions {
     double relativityEyes = 0.1;          // how far the eyes lie in front of the axis the head turns on, in blocks: they swing when it turns ("relativity_eyes")
     bool relativityCoast = false;         // flying with no top speed ("relativity_coast")
     bool relativityHud = true;            // the line with the player's speed while relativity is on ("relativity_hud")
+    bool relativityRealSky = false;       // the real stars, the Milky Way and the cosmic background in place of Minecraft's stars ("relativity_real_sky")
     GraphicsApi graphicsApi = GraphicsApi::OpenGL;  // "Graphics API"; kept as "graphicsBackend:opengl" (the old "graphicsApi" number is still read)
 
     // ---- video: quality and performance (the 17 options a graphics preset sets, then the preset) ----
@@ -156,6 +157,7 @@ struct GameOptions {
     // prediction alone. 16..40 chunks (0, 16, 24, 32, 40 are what the option offers).
     int lodRealRadius = 32;
     // Falcon Extras (game/falcon_extras_screen.cpp): how far the zoom key's cone of real chunks reaches (chunks), and whether the debug overlay shows a line about the LODs.
+    bool zoomKeyGiven = false;  // the zoom key was put on the key that says Z once; whoever takes it away afterwards has it their way
     int zoomReach = 40;
     bool lodOverlay = true;
 

@@ -2,6 +2,7 @@
 
 #include "falcon/util/log.hpp"
 #include "falcon/world/fluids.hpp"
+#include "falcon/util/relativity.hpp"
 #include "falcon/world/player.hpp"  // collideAabb, aabbCollides
 
 #include <algorithm>
@@ -133,13 +134,14 @@ void XpOrbs::tick(const Level& level, const XpOrbTarget& target, const std::func
             orb.onGround = false;
         } else if (!orb.onGround || orb.vx * orb.vx + orb.vz * orb.vz > 1.0E-5 || (tickCount_ + orb.id) % 4 == 0) {
             const double vyBefore = orb.vy;  // (what it lands with: the bounce below is half of this)
-            const auto actual = collideAabb(level, orb.box(), orb.vx, orb.vy, orb.vz);
+            const relativity::Vec way = relativity::wayOfTick(orb.vx, orb.vy, orb.vz, orb.onGround);
+            const auto actual = collideAabb(level, orb.box(), way[0], way[1], way[2]);
             orb.x += actual[0];
             orb.y += actual[1];
             orb.z += actual[2];
-            if (std::abs(orb.vx - actual[0]) > 1.0E-5) orb.vx = 0.0;  // a wall stops it
-            if (std::abs(orb.vz - actual[2]) > 1.0E-5) orb.vz = 0.0;
-            const bool verticalHit = std::abs(orb.vy - actual[1]) > 1.0E-5;
+            if (std::abs(way[0] - actual[0]) > 1.0E-5) orb.vx = 0.0;  // a wall stops it
+            if (std::abs(way[2] - actual[2]) > 1.0E-5) orb.vz = 0.0;
+            const bool verticalHit = std::abs(way[1] - actual[1]) > 1.0E-5;
             orb.onGround = verticalHit && orb.vy < 0.0;
             if (verticalHit) orb.vy = 0.0;
             // The drag of an orb is its own flat 0.98, not the friction of the block it lies on (an item's slide dies on grass, an orb's does

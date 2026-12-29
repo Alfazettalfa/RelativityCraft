@@ -289,6 +289,7 @@ struct Projectile {
     int stuck = 0;  // arrow: ticks since it hit a block (0: in flight)
     std::vector<int> pierced;  // piercing: the bodies it has gone through, which it does not meet again
     std::array<int, 3> inBlock{};  // arrow: the block it is stuck in
+    std::array<double, 3> heading{0.0, 0.0, 1.0};  // which way it flies, or flew before it was stuck
     int warmup = 0;  // fangs: ticks before it rises out of the ground (it bites eight ticks after that, and is gone twelve ticks later)
     float damage = 2.0f;
     // Whose shot it is: a mob's number, 0 for a dispenser's, and projectiles::kPlayerOwner (-1) for the player's own, which is the one
@@ -532,6 +533,15 @@ private:
     int kitDifficulty_ = 2;  // the difficulty a mob spawned between ticks is equipped at (the world's, once one has ticked; Normal until then)
     long long tickCount_ = 0;
     std::array<double, 2> playerAt_{};  // where the player stood at the last tick (a blow from there is one struck by hand)
+    struct Strike {
+        std::array<double, 3> from;
+        long long since;
+        double limit;  // how far it can be felt, in blocks
+        float amount, knockback;
+    };
+    std::vector<Strike> strikes_;  // on their way to the player, while light is slow
+    void strikePlayer(const Mob& m, float amount, float knockback, const MobTick& in);
+    void landStrikes(const MobTick& in);
     int ownerFoe_ = 0;  // the creature the player last struck: tamed wolves go for it (OwnerHurtTargetGoal)
     bool chargedBlast_ = false;  // a charged creeper's explosion is running: the next creature it kills leaves its head
 };

@@ -205,5 +205,9 @@ def shift_colour(rgb, d, beaming=1.0):
     grey, least = max(0.0, 0.2126 * out[0] + 0.7152 * out[1] + 0.0722 * out[2]), min(out)
     if least < 0:
         out = [max(0.0, grey + (v - grey) * grey / (grey - least)) for v in out]
+    # Bent towards the brightest the screen has, so that white with the same shift just reaches it (Reinhard's curve with a white point).
+    white = max(1.0, max(v * d ** (5 * (beaming - 1)) for v in light_seen((255, 255, 255), d, 288.0, 0.0)))
+    was = max(max(out), 0.0)
+    out = [v * (1 + was / white ** 2) / (1 + was) for v in out]
     top = max(1.0, max(out))
     return [255 * (v / top) ** (1 / 2.2) for v in out]

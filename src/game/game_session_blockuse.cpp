@@ -61,7 +61,9 @@ bool GameSession::useRespawnAnchor(ItemStack& stack, const BlockHit& hit) {
     if (charges == 0) return false;
     if (dimension_ != 1) {
         setBlock(hit.x, hit.y, hit.z, Block::Air);
-        if (physics_) physics_->explode(where[0], where[1], where[2], 5.0f, true);
+        afterLight(reachTo(hit.x, hit.y, hit.z) + 1.0e-3, [this, where] {
+            if (physics_) physics_->explode(where[0], where[1], where[2], 5.0f, true);
+        });
         return true;
     }
     spawn_ = {hit.x + 0.5, hit.y + 1.0, hit.z + 0.5};
@@ -108,7 +110,9 @@ void GameSession::explodeBed(int x, int y, int z) {
     const int dx = facing == "east" ? sign : facing == "west" ? -sign : 0, dz = facing == "south" ? sign : facing == "north" ? -sign : 0;
     setBlock(x, y, z, Block::Air);
     setBlock(x + dx, y, z + dz, Block::Air);
-    if (physics_) physics_->explode(x + 0.5, y + 0.5, z + 0.5, 5.0f, true);
+    afterLight(reachTo(x, y, z) + 1.0e-3, [this, x, y, z] {
+        if (physics_) physics_->explode(x + 0.5, y + 0.5, z + 0.5, 5.0f, true);
+    });
 }
 
 // CauldronInteraction's WATER entries for BannerItem and ShulkerBoxBlock: the water takes a banner's last pattern off, or a box's colour,
