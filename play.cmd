@@ -1,15 +1,17 @@
 @echo off
-rem Starts RelativityCraft. The first time it fetches the finished game (one file, about 20 MB) from this project's releases. Nothing is installed.
+rem Starts RelativityCraft. The first time it fetches the finished game (about 8 MB) from this project's releases. Nothing is installed.
 setlocal
 cd /d "%~dp0"
 set "GAME=dist-relativitycraft\RelativityCraft.exe"
 if exist "%GAME%" goto play
-echo Fetching RelativityCraft (about 20 MB, only this once) ...
+echo Fetching RelativityCraft (about 8 MB, only this once) ...
 if not exist dist-relativitycraft mkdir dist-relativitycraft
-curl.exe -fL --retry 2 -o "%GAME%.part" "https://github.com/Alfazettalfa/RelativityCraft/releases/latest/download/RelativityCraft.exe"
+"%SystemRoot%\System32\curl.exe" -fL --retry 2 -o dist-relativitycraft\game.zip "https://github.com/Alfazettalfa/RelativityCraft/releases/latest/download/RelativityCraft-Windows.zip"
 if errorlevel 1 goto failed
-move /y "%GAME%.part" "%GAME%" >nul
+"%SystemRoot%\System32\tar.exe" -xf dist-relativitycraft\game.zip -C dist-relativitycraft
 if errorlevel 1 goto failed
+del dist-relativitycraft\game.zip
+if not exist "%GAME%" goto failed
 :play
 start "" "%GAME%" %*
 exit /b 0

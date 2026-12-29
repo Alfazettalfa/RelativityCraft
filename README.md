@@ -6,11 +6,11 @@
 
 ## Play
 
-**Windows 10 or 11, nothing else needed:** download **[RelativityCraft.exe](https://github.com/Alfazettalfa/RelativityCraft/releases/latest/download/RelativityCraft.exe)** and double-click it. It is one file, about 20 MB, with its own blocks and pictures inside: no Minecraft, no account, no installation. Worlds and settings are kept in `%LOCALAPPDATA%\RelativityCraft`; to be rid of it, delete that folder and the file.
+**Windows 10 or 11, nothing else needed:** download **[RelativityCraft-Windows.zip](https://github.com/Alfazettalfa/RelativityCraft/releases/latest/download/RelativityCraft-Windows.zip)** (8 MB), open it and double-click `RelativityCraft.exe`. That is the whole game in one file, with its own blocks and pictures inside: no Minecraft, no account, no installation. Worlds and settings are kept in `%LOCALAPPDATA%\RelativityCraft`; to be rid of it, delete that folder and the file.
 
 * The program is not signed, so Windows may say that it protected your PC: *More info*, then *Run anyway*. You can also build it yourself, below.
 * It needs a graphics card with OpenGL 4 (nearly any since 2012).
-* From a clone: `play.cmd` fetches the same file and starts it.
+* From a clone: double-click `play.cmd`, which fetches the same file and starts it.
 
 Press space twice to fly, and T to type a command. `/relativity coast on` takes away the drag of the air, so holding W makes you ever faster. `/relativity boost 90%` shoots you off the way you look, `/relativity stop` stops you, and `/lightspeed 5` makes light so slow that walking is enough. Watch the animals: green ones turn orange as they walk away and blue as they come.
 
