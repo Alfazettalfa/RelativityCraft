@@ -57,6 +57,7 @@ struct ScreenServices {
     std::string accessToken;  // the account's Minecraft access token, for servers in online mode (empty when Falcon was not started by the launcher)
     // Joins the server at this address ("host" or "host:port"): the main loop starts the session between frames.
     std::function<void(const std::string& address)> joinServer;
+    bool standIn = false;  // the game plays with its stand-in files (ClientOptions::standIn), which no server's blocks fit
     // The folder the Mods screen lists (the launcher's Mods tab puts the mods it installs in Falcon's own folder, mods/).
     std::filesystem::path modsDir;
     // The mods of that folder, started in the VM (null when none could be): what they add to the game, their HUDs, buttons and keys.

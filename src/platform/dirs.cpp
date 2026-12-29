@@ -13,9 +13,19 @@ std::optional<std::filesystem::path> environmentPath(const char* name) {
     return std::filesystem::path(value);
 }
 
+std::string& ownFolder() {  // (the name useOwnFolder gave; empty: Falcon's usual folders)
+    static std::string name;
+    return name;
+}
+
+std::filesystem::path dataFolderName() { return ownFolder().empty() ? "Falcon" : ownFolder(); }
+
 }  // namespace
 
+void useOwnFolder(const std::string& name) { ownFolder() = name; }
+
 std::optional<std::filesystem::path> minecraftDir() {
+    if (!ownFolder().empty()) return falconDataDir();
 #ifdef _WIN32
     if (const auto appData = environmentPath("APPDATA")) return *appData / ".minecraft";
     return std::nullopt;
@@ -31,18 +41,18 @@ std::optional<std::filesystem::path> minecraftDir() {
 
 std::optional<std::filesystem::path> falconDataDir() {
 #ifdef _WIN32
-    if (const auto local = environmentPath("LOCALAPPDATA")) return *local / "Falcon";
+    if (const auto local = environmentPath("LOCALAPPDATA")) return *local / dataFolderName();
     // Windows XP and Server 2003 (NT 5.x) and older have no LOCALAPPDATA.
-    if (const auto appData = environmentPath("APPDATA")) return *appData / "Falcon";
+    if (const auto appData = environmentPath("APPDATA")) return *appData / dataFolderName();
     return std::nullopt;
 #elif defined(__APPLE__)
     // A Mac's own place for a program's data, as the game itself uses it.
-    if (const auto home = environmentPath("HOME")) return *home / "Library" / "Application Support" / "Falcon";
+    if (const auto home = environmentPath("HOME")) return *home / "Library" / "Application Support" / dataFolderName();
     return std::nullopt;
 #else
     // The XDG rule: $XDG_DATA_HOME when it is an absolute path, else ~/.local/share.
-    if (const auto data = environmentPath("XDG_DATA_HOME"); data && data->is_absolute()) return *data / "Falcon";
-    if (const auto home = environmentPath("HOME")) return *home / ".local" / "share" / "Falcon";
+    if (const auto data = environmentPath("XDG_DATA_HOME"); data && data->is_absolute()) return *data / dataFolderName();
+    if (const auto home = environmentPath("HOME")) return *home / ".local" / "share" / dataFolderName();
     return std::nullopt;
 #endif
 }

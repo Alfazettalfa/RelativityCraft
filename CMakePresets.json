@@ -25,6 +25,7 @@
     { "name": "release", "configurePreset": "release" },
     { "name": "debug", "configurePreset": "debug" },
     { "name": "check", "configurePreset": "release", "targets": ["check"] },
+    { "name": "relativitycraft", "configurePreset": "release", "targets": ["relativitycraft"] },
     { "name": "launcher", "configurePreset": "release", "targets": ["falcon_launcher"] }
   ],
   "testPresets": [

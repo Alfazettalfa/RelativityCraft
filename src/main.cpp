@@ -14,6 +14,10 @@
 #ifdef FALCON_REQUIRE_OWNERSHIP
 #include "falcon/platform/ownership.hpp"
 #endif
+#ifdef FALCON_STAND_IN_GAME
+#include "falcon/platform/dirs.hpp"
+#include "falcon/stand_in_game.hpp"
+#endif
 
 namespace {
 
@@ -43,6 +47,9 @@ std::string describeArguments(int argc, char** argv) {
 }  // namespace
 
 int main(int argc, char** argv) {
+#ifdef FALCON_STAND_IN_GAME
+    falcon::useOwnFolder(falcon::kStandInFolder);  // (before the log, which is kept there)
+#endif
     // The exe is built for the GUI subsystem (no console window); this reconnects the log output
     // when it was launched from a terminal.
     falcon::attachParentConsole();
@@ -93,6 +100,9 @@ int main(int argc, char** argv) {
             const falcon::OwnershipCheck check = falcon::verifyMinecraftOwnership(options.accessToken, options.uuid.value_or(""), options.username.value_or(""));
             if (!check.ok) throw std::runtime_error(check.message);
         }
+#endif
+#ifdef FALCON_STAND_IN_GAME
+        falcon::useStandInGame(options);
 #endif
         falcon::Client client(std::move(options));
         logEnd.code = client.run();

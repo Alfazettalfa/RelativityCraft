@@ -4,11 +4,32 @@
 
 ![Flying at 0, 50, 90, 99, 99.99 and 99.9999 percent of the speed of light](docs/screenshots/relativity.png)
 
+## Play
+
+**Windows 10 or 11, nothing else needed:** download **[RelativityCraft.exe](https://github.com/Alfazettalfa/RelativityCraft/releases/latest/download/RelativityCraft.exe)** and double-click it. It is one file, about 20 MB, with its own blocks and pictures inside: no Minecraft, no account, no installation. Worlds and settings are kept in `%LOCALAPPDATA%\RelativityCraft`; to be rid of it, delete that folder and the file.
+
+* The program is not signed, so Windows may say that it protected your PC: *More info*, then *Run anyway*. You can also build it yourself, below.
+* It needs a graphics card with OpenGL 4 (nearly any since 2012).
+* From a clone: `play.cmd` fetches the same file and starts it.
+
+Press space twice to fly, and T to type a command. `/relativity coast on` takes away the drag of the air, so holding W makes you ever faster. `/relativity boost 90%` shoots you off the way you look, `/relativity stop` stops you, and `/lightspeed 5` makes light so slow that walking is enough. Watch the animals: green ones turn orange as they walk away and blue as they come.
+
+## What it does
+
 * In the chat: `/lightspeed 20`, then `/relativity boost 90%`, or `/relativity coast on` and hold W. `/relativity` lists the rest. In the menu: Options > Falcon Extras > Relativity...
 * Lorentz contraction and aberration, Doppler shift and beaming, time dilation for you and for every mob, light delay for everything that moves and every block that changes, and mobs that chase you to where they *see* you.
 * What is exact, what is approximate and how it is all measured: [docs/RELATIVITY.md](docs/RELATIVITY.md).
 
-RelativityCraft is a fork of **[Falcon](https://github.com/itarqos5/Falcon) by itarqos5** (Apache License 2.0), which is the whole game underneath: the renderer, the worlds, the mobs, all of it written from scratch. Thank you! What was changed here is listed in [MODIFICATIONS.md](MODIFICATIONS.md). Falcon's own README follows; its releases and launcher are Falcon's, without relativity, so build this one from source.
+RelativityCraft is a fork of **[Falcon](https://github.com/itarqos5/Falcon) by itarqos5** (Apache License 2.0), which is the whole game underneath: the renderer, the worlds, the mobs, all of it written from scratch. Thank you! What was changed here is listed in [MODIFICATIONS.md](MODIFICATIONS.md). Falcon's own README follows; its releases and launcher are Falcon's, without relativity.
+
+To build the one-file game from source (CMake, Ninja, Python and a C++20 compiler):
+
+```sh
+cmake --preset release
+cmake --build --preset relativitycraft   # makes dist-relativitycraft/RelativityCraft.exe
+```
+
+It is made to play with its own stand-in files alone. `Falcon.exe`, from the preset `release`, has relativity too and reads the files of a copy of Minecraft that you own, as Falcon does.
 
 ---
 

@@ -369,6 +369,7 @@ int Client::run() {
     OptionsFile optionsFile = OptionsFile::load(optionsPath);
     GameOptions gameOptions;
     gameOptions.load(optionsFile);
+    if (options_.standIn && !std::filesystem::exists(optionsPath)) gameOptions.speedOfLight = 20.0;  // (the first start: later ones have what the player chose)
     relativity::setSpeedOfLight(options_.speedOfLight.value_or(gameOptions.speedOfLight));
     relativity::setBeaming(options_.beaming.value_or(gameOptions.relativisticBeaming));
     if (relativity::enabled()) {
@@ -466,7 +467,7 @@ int Client::run() {
     // whatever the person is doing. --background does the same for any other run. A normal run starts
     // hidden too and is shown with its first finished frame, so nothing blank is ever on screen.
     const bool background = options_.background || options_.capturePath.has_value() || options_.recordPath.has_value();
-    Window window(options_.width, options_.height, "Falcon", background, /*startHidden=*/true, options_.borderless, options_.graphicsApi.value_or(gameOptions.graphicsApi));
+    Window window(options_.width, options_.height, options_.standIn ? "RelativityCraft" : "Falcon", background, /*startHidden=*/true, options_.borderless, options_.graphicsApi.value_or(gameOptions.graphicsApi));
     memStage("window + GL context");
     window.setIconFromExecutable();  // the Falcon icon linked into the exe
     memStage("window icon");
@@ -671,7 +672,7 @@ int Client::run() {
     titleOptions.splash = splashes.pick(today->tm_mon + 1, today->tm_mday, rng);
     titleOptions.fadeIn = true;
     titleOptions.easterEggLogo = std::uniform_real_distribution<float>(0.0f, 1.0f)(rng) < 1.0e-4f;
-    titleOptions.versionText = std::string("Minecraft ") + kGameVersion;
+    titleOptions.versionText = options_.standIn ? std::string("RelativityCraft") : std::string("Minecraft ") + kGameVersion;
 
     // ---- sound -----------------------------------------------------------------------------
     // Captures are silent by default so automated runs never play through your speakers. The output
@@ -826,6 +827,7 @@ int Client::run() {
     if (options_.username && !options_.username->empty()) services.playerName = *options_.username;
     if (options_.uuid) services.playerUuid = *options_.uuid;
     services.accessToken = options_.accessToken;
+    services.standIn = options_.standIn;
     services.assetText = [&resources](const std::string& id) {
         const ResourceLocation loc = ResourceLocation::parse(id);
         return resources.readText(loc).value_or(std::string());
@@ -1030,6 +1032,7 @@ int Client::run() {
     std::vector<ScriptedKey> scriptedKeys = options_.keys;
     std::vector<ScriptedPacks> scriptedPacks = options_.packs;
     std::vector<ScriptedHurt> scriptedHurts = options_.hurts;
+    bool greeting = options_.standIn;  // the first world of RelativityCraft.exe: what to do is said in the chat
     std::vector<std::pair<std::string, double>> scriptedCommands = options_.commands;  // --command TEXT@S: a chat command, run once the world is open
     std::vector<std::pair<int, double>> scriptedDistances = options_.renderDistances;
     using Clock = std::chrono::steady_clock;
@@ -1318,6 +1321,7 @@ int Client::run() {
                 NewWorldSettings settings;
                 settings.name = folder;
                 settings.seedText = options_.worldSeed;
+                if (options_.standIn) settings.mode = NewWorldMode::Creative;
                 for (const auto& [rule, value] : options_.worldRules) settings.gameRules[rule] = value;
                 if (options_.worldType == "flat") settings.type = NewWorldType::Superflat;
                 if (options_.worldType == "amplified") settings.type = NewWorldType::Amplified;
@@ -1439,6 +1443,16 @@ int Client::run() {
                     falcon::log::line("--hurt: no %s in the world\n", h.species.c_str());
                 }
             }
+        }
+        if (greeting && scriptedMillis >= 500.0 && session != nullptr && session->ready()) {
+            greeting = false;
+            char light[96];
+            std::snprintf(light, sizeof(light), "Light goes %g blocks a second here.", relativity::speedOfLight());
+            session->addChatMessage(relativity::enabled() ? std::string(light) : std::string("Relativity is off: /lightspeed 20 turns it on."));
+            session->addChatMessage(std::string("Press space twice to fly, then T, and type:"));
+            session->addChatMessage(std::string("/relativity coast on   no drag: hold W and get ever faster"));
+            session->addChatMessage(std::string("/relativity boost 90%   off you go, the way you look"));
+            session->addChatMessage(std::string("/relativity stop   and   /lightspeed 5, where walking is fast"));
         }
         for (auto& c : scriptedCommands) {  // --command: what a player would type into the chat, run when its time comes (and the world is open: a world that is still loading waits)
             if (c.second >= 0.0 && scriptedMillis >= c.second * 1000.0 && session != nullptr && session->ready()) {

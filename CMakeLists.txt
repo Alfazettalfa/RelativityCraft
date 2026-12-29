@@ -119,6 +119,9 @@ if(FALCON_WASM_MODS)
         SOURCE_SUBDIR  source
     )
     FetchContent_MakeAvailable(wasm3)
+    if(NOT MSVC)  # (its messages name its source files: not with the folders of whoever built it)
+        target_compile_options(m3 PRIVATE "-ffile-prefix-map=${CMAKE_BINARY_DIR}/=")
+    endif()
 endif()
 
 # OpenSSL on a Mac is Homebrew's, in a prefix that is not searched by default.
@@ -947,12 +950,68 @@ if(TARGET falcon_rc)
     target_sources(falcon_client_licensed PRIVATE $<TARGET_OBJECTS:falcon_rc>)
 endif()
 
+# RelativityCraft: the game in one file, for people who only want to play. It carries stand-in game files made here (tools/relativity/make_placeholder_game.py: nothing
+# of Minecraft's) and plays with those alone, so unlike the two above it needs no copy of the game, no account and no launcher (src/stand_in_game.cpp).
+#   cmake --build --preset relativitycraft        -> dist-relativitycraft/RelativityCraft.exe
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    set(STAND_IN_ZIP "${CMAKE_CURRENT_BINARY_DIR}/stand_in_game.zip")
+    set(STAND_IN_CPP "${CMAKE_CURRENT_BINARY_DIR}/stand_in_game_data.cpp")
+    set(STAND_IN_TEXTS "LICENSE.txt=${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" "MODIFICATIONS.md=${CMAKE_CURRENT_SOURCE_DIR}/MODIFICATIONS.md"
+        "THIRD_PARTY_LICENSES.txt=${CMAKE_CURRENT_SOURCE_DIR}/docs/THIRD_PARTY_LICENSES.txt")
+    add_custom_command(
+        OUTPUT "${STAND_IN_CPP}"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/relativity/make_placeholder_game.py" "${CMAKE_CURRENT_BINARY_DIR}/stand_in_game" "${STAND_IN_ZIP}" ${STAND_IN_TEXTS}
+        COMMAND falcon_make_blob "${STAND_IN_ZIP}" "${STAND_IN_CPP}" "falcon/stand_in_game.hpp" "falcon::kStandInGameZip" "falcon::kStandInGameZipSize"
+        DEPENDS falcon_make_blob "${CMAKE_CURRENT_SOURCE_DIR}/tools/relativity/make_placeholder_game.py" "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
+                "${CMAKE_CURRENT_SOURCE_DIR}/MODIFICATIONS.md" "${CMAKE_CURRENT_SOURCE_DIR}/docs/THIRD_PARTY_LICENSES.txt"
+        COMMENT "Making the stand-in game files"
+        VERBATIM
+    )
+    add_executable(relativitycraft EXCLUDE_FROM_ALL src/main.cpp src/stand_in_game.cpp "${STAND_IN_CPP}")
+    target_compile_definitions(relativitycraft PRIVATE FALCON_STAND_IN_GAME=1)
+    target_link_libraries(relativitycraft PRIVATE falcon::core falcon_warnings)
+    set_target_properties(relativitycraft PROPERTIES OUTPUT_NAME "RelativityCraft" RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/dist-relativitycraft")
+    if(MINGW)
+        target_link_options(relativitycraft PRIVATE -static)
+    elseif(UNIX AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        target_link_options(relativitycraft PRIVATE -static-libstdc++ -static-libgcc)
+    endif()
+    if(NOT MSVC AND FALCON_STRIP)
+        target_link_options(relativitycraft PRIVATE $<$<CONFIG:Release>:-s>)
+    endif()
+    falcon_windows_link_options(relativitycraft)
+    if(WIN32 AND NOT FALCON_CONSOLE)
+        if(MSVC)
+            target_link_options(relativitycraft PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
+        else()
+            target_link_options(relativitycraft PRIVATE -mwindows)
+        endif()
+    endif()
+    if(TARGET falcon_rc)
+        file(READ "${FALCON_RC}" RELATIVITYCRAFT_RC_TEXT)
+        string(REPLACE "\"Falcon\"" "\"RelativityCraft\"" RELATIVITYCRAFT_RC_TEXT "${RELATIVITYCRAFT_RC_TEXT}")
+        string(REPLACE "\"Falcon.exe\"" "\"RelativityCraft.exe\"" RELATIVITYCRAFT_RC_TEXT "${RELATIVITYCRAFT_RC_TEXT}")
+        string(REPLACE "\"Falcon project\"" "\"RelativityCraft, a modified Falcon\"" RELATIVITYCRAFT_RC_TEXT "${RELATIVITYCRAFT_RC_TEXT}")
+        string(REPLACE "itarqos5/Falcon" "Alfazettalfa/RelativityCraft" RELATIVITYCRAFT_RC_TEXT "${RELATIVITYCRAFT_RC_TEXT}")
+        set(RELATIVITYCRAFT_RC "${CMAKE_CURRENT_BINARY_DIR}/relativitycraft.rc")
+        file(WRITE "${RELATIVITYCRAFT_RC}" "${RELATIVITYCRAFT_RC_TEXT}")
+        set_source_files_properties("${RELATIVITYCRAFT_RC}" PROPERTIES OBJECT_DEPENDS "${FALCON_ICO}")
+        add_library(relativitycraft_rc OBJECT EXCLUDE_FROM_ALL "${RELATIVITYCRAFT_RC}")  # (on its own for the same reason as falcon_rc)
+        add_dependencies(relativitycraft_rc falcon_icon)
+        target_sources(relativitycraft PRIVATE $<TARGET_OBJECTS:relativitycraft_rc>)
+    endif()
+endif()
+
 # Linked as an object file into each exe, so that its symbols win over those of the import libraries.
 if(FALCON_WIN2000 AND MINGW)
     add_library(falcon_win2k OBJECT src/compat/win2k_imports.cpp)
     target_link_libraries(falcon_win2k PRIVATE falcon_warnings)
     target_sources(falcon_client PRIVATE $<TARGET_OBJECTS:falcon_win2k>)
     target_sources(falcon_client_licensed PRIVATE $<TARGET_OBJECTS:falcon_win2k>)
+    if(TARGET relativitycraft)
+        target_sources(relativitycraft PRIVATE $<TARGET_OBJECTS:falcon_win2k>)
+    endif()
 endif()
 
 # ---------------------------------------------------------------------------

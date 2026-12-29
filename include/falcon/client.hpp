@@ -80,6 +80,7 @@ struct ScriptedBossBar {
 struct ClientOptions {
     std::optional<std::filesystem::path> assetsDir;  // --assets <dir>
     std::optional<std::filesystem::path> dataDir;    // --data <dir>: the game's exported data (registries.json, ...); default: next to the assets folder
+    bool standIn = false;                            // RelativityCraft.exe, which plays with the stand-in files it carries (stand_in_game.hpp): no servers, a slow light from the start
     bool borderless = false;                         // --borderless: no title bar or frame (the top edge of the window moves it)
     std::optional<std::string> language;             // --language <code>: start in this language (e.g. de_de)
     std::optional<std::string> username;             // --username <name>: the player's name (the launcher passes the account's)
@@ -142,9 +143,10 @@ struct ClientOptions {
     std::optional<std::filesystem::path> relativityLog;  // --relativity-log <file>: every frame's clocks, velocity and mobs, a line of JSON each
     struct MobProbe {
         std::string type;
-        std::array<double, 3> position{}, velocity{};
+        std::array<double, 3> position{};
+        std::optional<std::array<double, 3>> velocity;  // unset: it lives as it likes
     };
-    std::vector<MobProbe> mobProbes;                   // --mob-probe TYPE:X,Y,Z,VX,VY,VZ (repeatable): a mob that flies straight on, for measuring
+    std::vector<MobProbe> mobProbes;                   // --mob-probe TYPE:X,Y,Z[,VX,VY,VZ] (repeatable): a mob that flies straight on, for measuring (or, with no velocity, just a mob)
     std::string worldType;                             // --world-type flat|amplified: the world --new-world makes
     std::string worldSeed;                             // --world-seed <n>: ... and its seed
     std::map<std::string, std::string> worldRules;     // --gamerule NAME=VALUE (repeatable): ... and its game rules

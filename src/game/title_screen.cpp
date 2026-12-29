@@ -79,13 +79,17 @@ void TitleScreen::init() {
     // Singleplayer and Options open on top of the main menu (Done / Escape come back).
     addButton(text("menu.singleplayer"), l.singleplayer, openScreen<SelectWorldScreen>(navigator_, services_));
     // Multiplayer: the third-party warning first, unless the player turned it off; then the server list.
-    addButton(text("menu.multiplayer"), l.multiplayer, [this] {
-        if (services_.options.skipMultiplayerWarning) {
-            navigator_.push(std::make_unique<JoinMultiplayerScreen>(navigator_, services_));
-        } else {
-            navigator_.push(std::make_unique<SafetyScreen>(navigator_, services_));
-        }
-    });
+    if (services_.standIn) {
+        addLockedButton(text("menu.multiplayer"), l.multiplayer);
+    } else {
+        addButton(text("menu.multiplayer"), l.multiplayer, [this] {
+            if (services_.options.skipMultiplayerWarning) {
+                navigator_.push(std::make_unique<JoinMultiplayerScreen>(navigator_, services_));
+            } else {
+                navigator_.push(std::make_unique<SafetyScreen>(navigator_, services_));
+            }
+        });
+    }
     // Minecraft Realms is a Mojang online service this client does not talk to: shown with the
     // padlock, like the other buttons that lead somewhere that does not exist here.
     addLockedButton(text("menu.online"), l.realms);

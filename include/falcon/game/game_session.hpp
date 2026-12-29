@@ -216,7 +216,7 @@ public:
     bool relativityCommand(const std::string& line);        // /relativity and /lightspeed (without the slash); false when it is another
     [[nodiscard]] const std::string& worldFolder() const { return info_.folder; }
     bool openRelativityLog(const std::filesystem::path& file);
-    bool addMobProbe(const std::string& type, const std::array<double, 3>& position, const std::array<double, 3>& velocity);
+    bool addMobProbe(const std::string& type, const std::array<double, 3>& position, const std::optional<std::array<double, 3>>& velocity);
     // Flies a fixed path for `seconds` and measures; benchmarkDone() turns true when it has finished.
     void startBenchmark(double seconds);
     // --lod-bench: times making every LOD tile of `radiusChunks` chunks (on every core, then on one), then lodBenchmarkDone() is true.

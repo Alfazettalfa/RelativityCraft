@@ -104,7 +104,7 @@ std::string usageText() {
            "  --speed-of-light <n>    Special relativity with light at n blocks a second (0: off; the option speed_of_light keeps it)\n"
            "  --beaming <0..1>        How much of the Doppler effect's change of brightness is shown (default 1, all of it)\n"
            "  --relativity-log <file> Write every frame's clocks, velocity and mobs as a line of JSON\n"
-           "  --mob-probe <type>:<x>,<y>,<z>,<vx>,<vy>,<vz>  A mob that flies straight on at that velocity (repeatable, for measuring)\n"
+           "  --mob-probe <type>:<x>,<y>,<z>[,<vx>,<vy>,<vz>]  A mob that flies straight on at that velocity, or lives as it likes (repeatable, for measuring)\n"
            "  --new-world             Make the world of --play if it is not there; --world-type flat|amplified,\n"
            "                          --world-seed <n> and --gamerule <name>=<value> (repeatable) say how\n"
            "  --bench <seconds>       Fly a fixed path, print frame times and memory, and exit (needs --play)\n"
@@ -229,14 +229,16 @@ ClientOptions parseOptions(int argc, const char* const* argv) {
         } else if (arg == "--mob-probe") {
             const std::string v = nextValue(i, argc, argv);
             const auto colon = v.find(':');
-            if (colon == std::string::npos) throw std::invalid_argument("--mob-probe expects TYPE:X,Y,Z,VX,VY,VZ, got " + v);
+            const auto commas = std::count(v.begin(), v.end(), ',');
+            if (colon == std::string::npos || (commas != 5 && commas != 2)) throw std::invalid_argument("--mob-probe expects TYPE:X,Y,Z or TYPE:X,Y,Z,VX,VY,VZ, got " + v);
             ClientOptions::MobProbe probe;
             probe.type = v.substr(0, colon);
             std::stringstream numbers(v.substr(colon + 1));
-            for (std::size_t k = 0; k < 6; ++k) {
+            if (commas == 5) probe.velocity.emplace();
+            for (std::size_t k = 0; k <= static_cast<std::size_t>(commas); ++k) {
                 std::string number;
-                if (!std::getline(numbers, number, ',')) throw std::invalid_argument("--mob-probe expects TYPE:X,Y,Z,VX,VY,VZ, got " + v);
-                (k < 3 ? probe.position[k] : probe.velocity[k - 3]) = std::stod(number);
+                std::getline(numbers, number, ',');
+                (k < 3 ? probe.position[k] : (*probe.velocity)[k - 3]) = std::stod(number);
             }
             o.mobProbes.push_back(probe);
         } else if (arg == "--world-type") {

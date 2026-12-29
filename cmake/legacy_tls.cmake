@@ -11,6 +11,9 @@ FetchContent_Declare(mbedtls
 FetchContent_MakeAvailable(mbedtls)
 foreach(library mbedcrypto mbedx509 mbedtls)
     target_compile_definitions(${library} PUBLIC "MBEDTLS_USER_CONFIG_FILE=\"${CMAKE_CURRENT_LIST_DIR}/mbedtls_user_config.h\"" _WIN32_WINNT=0x0501)
+    if(NOT MSVC)  # (its messages name its source files: not with the folders of whoever built it)
+        target_compile_options(${library} PRIVATE "-ffile-prefix-map=${CMAKE_BINARY_DIR}/=")
+    endif()
 endforeach()
 
 set(falcon_cacert "${CMAKE_BINARY_DIR}/generated/falcon_cacert.inc")

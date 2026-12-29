@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <optional>
+#include <string>
 
 namespace falcon {
 
@@ -17,5 +18,9 @@ namespace falcon {
 
 // Falcon's own folder for what it keeps: the launcher's downloads, resource packs, the chat keys.
 [[nodiscard]] std::optional<std::filesystem::path> falconDataDir();
+
+// A program that keeps to itself (RelativityCraft.exe): from now on both of the above are a folder of this name, where Falcon's own would be, so nothing of
+// Minecraft's or Falcon's is read or written. To be called first thing in main().
+void useOwnFolder(const std::string& name);
 
 }  // namespace falcon

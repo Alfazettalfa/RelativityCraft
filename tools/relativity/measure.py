@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Flies Falcon past blocks at known places with known speeds, hidden, and compares what it draws and what its clocks say with special relativity.
 
-    python tools/relativity/measure.py <Falcon.exe> <placeholder game> <work folder> [pictures|clocks|walk|mobs|aim|edits ...]
+    python tools/relativity/measure.py <Falcon.exe> <placeholder game> <work folder> [pictures|clocks|walk|mobs|shades|aim|edits ...]
 
 The predictions are in pixels.py: a ray through every pixel, turned into the world's frame by velocity addition. Nothing is shared with the game's code.
 """
@@ -286,6 +286,52 @@ def mobs(lab):
         print(f"{beta:>6.2f}c {s:>5.2f}c {lived:>10.4f} {want:>8.4f} {delay:>16.3f} {late:>13.5f} {worst:>22.5f} {n:>7}")
 
 
+def one_shade(task):
+    """Animals in front of an eye that rests or moves: the pixel at the middle of each, and the Doppler factor it is seen with."""
+    lab, name, probes, eye_speed, seconds = task
+    at = lambda t: (0.5, -57.5, 0.5 + eye_speed * C * (t - 1), 0, 12)
+    pictures_, frames = lab.run(f"shade_{name}", ["--speed-of-light", C, *[o for p in probes for o in ("--mob-probe", p)]], at, seconds=seconds, fps=10, size=(480, 270))
+    seen = []
+    for path, (frame, mobs_) in zip(pictures_, frames):
+        view, picture = View(frame), None
+        spots = []
+        for m in mobs_:
+            middle = [m["seen"][0], m["seen"][1] + m["height"] * 0.55, m["seen"][2]]
+            pixel, off = view.pixel_of(middle), [middle[i] - frame["eye"][i] for i in range(3)]
+            if pixel and 8 < pixel[0] < 472 and 8 < pixel[1] < 262 and 2.5 < norm(off) < 14:
+                n = [v / norm(off) for v in off]
+                sent = 1 / (1 / math.sqrt(1 - dot(m["beta"], m["beta"])) * (1 + dot(m["beta"], n)))
+                spots.append((norm(off), pixel, m["mob"], norm(m["beta"]), sent * view.doppler(n)))
+        for far, pixel, mob, speed, d in spots:
+            if any(near < far and math.dist(pixel, other) < 480 / near for near, other, *_ in spots):
+                continue  # (another one may stand in front of it)
+            picture = picture or Picture(path)
+            seen.append((mob, speed, d, picture.at(round(pixel[0]), round(pixel[1]))))
+    return name, seen
+
+
+def shades(lab):
+    """The colour of what moves: of animals flown past at set speeds, and of ones that walk about as they like."""
+    tasks = [(lab, f"{b:+.1f}", [f"pig:0.5,-59,{12 - b * C},0,0,{b * C}"], 0.0, 1.8) for b in (0.0, 0.1, -0.1, 0.3, -0.3, 0.5, -0.5)]
+    tasks += [(lab, "moving eye", [f"pig:0.5,-59,{9 + 0.3 * C},0,0,{-0.3 * C}"], -0.4, 1.8)]
+    tasks += [(lab, f"walking {kind}", [f"{kind}:{x},-60,{z}" for x, z in ((-3, 6), (0, 9), (3, 7), (5, 11), (-5, 10))], 0.0, 14) for kind in ("pig", "sheep")]
+    with concurrent.futures.ThreadPoolExecutor(5) as pool:
+        rows = dict(pool.map(one_shade, tasks))
+    # The colour at rest. One that walks about turns, and shows sides that are lit differently: the same colour, brighter or darker by a factor that is not known.
+    still = {kind: next(c for _, speed, _, c in rows[name] if speed == 0) for kind, name in (("pig", "+0.0"), ("sheep", "walking sheep"))}
+    sides = {kind: [[min(255.0, v * k / 100) for v in c] for k in range(60, 181)] for kind, c in still.items()}
+    print("\nThe colour of animals that move (light at 20 blocks/s), against the theory for the Doppler factor each is seen with")
+    print(f"{'animal':>14} {'pictures':>9} {'speeds':>14} {'Doppler factors':>16} {'colour off by (of 255), middle / 9 of 10':>42}")
+    for name, seen in rows.items():
+        moving = [r for r in seen if r[1] > 0.003 or name == "+0.0"]
+        if not moving:
+            print(f"{name:>14}   none in sight")
+            continue
+        off = sorted(min(max(abs(a - b) for a, b in zip(shift_colour(c, d), colour)) for c in (sides[name.split()[1]] if "walking" in name else [still["pig"]])) for _, _, d, colour in moving)
+        speeds, factors = [r[1] for r in moving], [r[2] for r in moving]
+        print(f"{name:>14} {len(moving):>9} {min(speeds):>6.3f}-{max(speeds):.3f}c {min(factors):>9.3f}-{max(factors):.3f} {off[len(off) // 2]:>32.1f} / {off[len(off) * 9 // 10]:.1f}")
+
+
 def one_edit(task):
     """A block put 0.4 s after the start, `far` blocks off (--edit): the frame its picture changes, against the light's way."""
     lab, far, beta = task
@@ -321,5 +367,5 @@ if __name__ == "__main__":
     if len(sys.argv) < 4:
         sys.exit(__doc__)
     laboratory = Lab(*sys.argv[1:4])
-    for test in sys.argv[4:] or ["pictures", "clocks", "walk", "mobs", "aim", "edits"]:
-        dict(pictures=pictures, clocks=clocks, walk=walk, mobs=mobs, aim=aim, edits=edits)[test](laboratory)
+    for test in sys.argv[4:] or ["pictures", "clocks", "walk", "mobs", "shades", "aim", "edits"]:
+        dict(pictures=pictures, clocks=clocks, walk=walk, mobs=mobs, shades=shades, aim=aim, edits=edits)[test](laboratory)

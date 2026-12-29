@@ -225,10 +225,10 @@ void GameSession::logRelativisticFrame(const Camera& cam, int width, int height)
 }
 
 // --mob-probe: a mob that flies on in a straight line at a set speed, for measuring.
-bool GameSession::addMobProbe(const std::string& type, const std::array<double, 3>& position, const std::array<double, 3>& velocity) {
+bool GameSession::addMobProbe(const std::string& type, const std::array<double, 3>& position, const std::optional<std::array<double, 3>>& velocity) {
     Mob* mob = mobSim_ ? mobSim_->spawn(type, position[0], position[1], position[2], true) : nullptr;
     if (mob == nullptr) return false;
-    mob->probe = std::array<double, 3>{velocity[0] / kTicksPerSecond, velocity[1] / kTicksPerSecond, velocity[2] / kTicksPerSecond};
+    if (velocity) mob->probe = std::array<double, 3>{(*velocity)[0] / kTicksPerSecond, (*velocity)[1] / kTicksPerSecond, (*velocity)[2] / kTicksPerSecond};
     return true;
 }
 

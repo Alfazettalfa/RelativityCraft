@@ -6,19 +6,26 @@ RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Fa
 * **A crash when a world opens** (about one start in a hundred) on builds made with MinGW: a thread that ended before it was detached could give its record back to the thread library twice. See `include/falcon/util/threads.hpp`.
 * **Memory corruption** by thread-local objects with destructors on the same builds: they are pointers now.
 * **Chunks and edited sections that were drawn late or never**: a parked worker thread could swallow the wake-up of a job. See `include/falcon/util/priority_pool.hpp`.
+* **A picture that is missing** from the game's files or a resource pack is drawn as the magenta and black "missing texture" and said in the log. It closed the game before.
+* **RelativityCraft.exe**, the game in one file with stand-in game files of its own: see `src/stand_in_game.cpp`.
 * Recordings (`--record`) never open an error window, and scripted worlds can have game rules and timed edits.
 
 ## New files
 
+* `.gitattributes`
 * `docs/RELATIVITY.md`
+* `docs/THIRD_PARTY_LICENSES.txt`
 * `docs/screenshots/relativity.png`
 * `include/falcon/game/light_trails.hpp`
 * `include/falcon/game/relativity_screen.hpp`
+* `include/falcon/stand_in_game.hpp`
 * `include/falcon/util/relativity.hpp`
 * `include/falcon/util/threads.hpp`
+* `play.cmd`
 * `src/game/game_session_relativity.cpp`
 * `src/game/relativity_screen.cpp`
 * `src/render/world_renderer_slow_light.cpp`
+* `src/stand_in_game.cpp`
 * `src/util/relativity.cpp`
 * `src/world/mob_senses.cpp`
 * `tests/test_logic_relativity.cpp`
@@ -28,8 +35,11 @@ RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Fa
 
 ## Changed files
 
+* `.gitignore`
 * `CMakeLists.txt`
+* `CMakePresets.json`
 * `README.md`
+* `cmake/legacy_tls.cmake`
 * `docs/CLIENT.md`
 * `include/falcon/client.hpp`
 * `include/falcon/game/game_options.hpp`
@@ -37,10 +47,14 @@ RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Fa
 * `include/falcon/game/screen_services.hpp`
 * `include/falcon/gfx/gl.hpp`
 * `include/falcon/gfx/shader.hpp`
+* `include/falcon/gfx/texture_manager.hpp`
+* `include/falcon/platform/dirs.hpp`
 * `include/falcon/render/async_cull.hpp`
 * `include/falcon/render/camera.hpp`
 * `include/falcon/render/particle_system.hpp`
 * `include/falcon/render/world_renderer.hpp`
+* `include/falcon/ui/gui_graphics.hpp`
+* `include/falcon/ui/sprite_manager.hpp`
 * `include/falcon/util/distance_sort.hpp`
 * `include/falcon/util/priority_pool.hpp`
 * `include/falcon/world/mob.hpp`
@@ -60,11 +74,16 @@ RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Fa
 * `src/game/game_session_projectiles.cpp`
 * `src/game/game_session_render.cpp`
 * `src/game/game_session_thrown.cpp`
+* `src/game/mod_screen.cpp`
+* `src/game/remote_container_screen.cpp`
+* `src/game/title_screen.cpp`
 * `src/gfx/shader.cpp`
+* `src/gfx/texture_manager.cpp`
 * `src/main.cpp`
 * `src/net/server_pack_downloader.cpp`
 * `src/net/server_pinger.cpp`
 * `src/net/skin_fetcher.cpp`
+* `src/platform/dirs.cpp`
 * `src/render/entity_draw.hpp`
 * `src/render/mob_renderer.cpp`
 * `src/render/particle_system.cpp`
@@ -74,6 +93,7 @@ RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Fa
 * `src/render/world_renderer_edit.cpp`
 * `src/render/world_renderer_internal.hpp`
 * `src/shaderpacks/modrinth.cpp`
+* `src/ui/sprite_manager.cpp`
 * `src/world/features.cpp`
 * `src/world/mob.cpp`
 * `src/world/mob_brain.hpp`

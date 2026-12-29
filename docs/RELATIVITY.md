@@ -38,7 +38,9 @@ They are Falcon's own: they need none of the game's files, and nothing is sent t
 * **Colour and brightness.** Doppler shift and beaming, all the way. Daylight and torchlight are black bodies of 6500 K and 2200 K. Plants are bright in the
   near infrared and most things dark in the ultraviolet and the far infrared, as real ones are; the infrared sky is dark. And everything glows with its own
   heat (288 K): with a Doppler factor of 4 or more that is visible light, so from about 90 % of the speed of light on the world ahead glows by itself, at
-  night too.
+  night too. What moves by itself (a mob, a thrown block, an arrow) is shifted by its own motion as well as by yours. On white and grey things a small shift
+  hardly shows, since they send back every colour alike: watch a green, red or yellow one. A green sheep that trots off at a tenth of the speed of light is
+  orange, and one that comes at you is blue.
 
 The formulas are in `src/util/relativity.cpp`, the clocks in `src/game/game_session_relativity.cpp`, the trails of moving things in
 `include/falcon/game/light_trails.hpp`, what mobs see in `src/world/mob_senses.cpp`, and the delayed blocks in `src/render/world_renderer_slow_light.cpp`.
@@ -70,10 +72,10 @@ It works up to 99.9999999999 % (a Lorentz factor of 700,000); past that the numb
 
 ```sh
 python tools/relativity/make_placeholder_game.py out/placeholder_game
-python tools/relativity/measure.py dist/Falcon.exe out/placeholder_game out/measure [pictures] [clocks] [walk] [mobs] [aim] [edits]
+python tools/relativity/measure.py dist/Falcon.exe out/placeholder_game out/measure [pictures] [clocks] [walk] [mobs] [shades] [aim] [edits]
 ```
 
 `measure.py` flies the hidden game past known blocks at known speeds and compares every pixel, clock and position with predictions of its own
 (`pixels.py` casts a ray through each pixel; it shares no code with the game). The pieces it uses also work by hand: `--relativity-log <file>` (a line of JSON a
-frame), `--mob-probe <type>:<x>,<y>,<z>,<vx>,<vy>,<vz>`, `--world-type flat`, `--world-seed <n>` and `--gamerule <name>=<value>` with `--new-world`,
+frame), `--mob-probe <type>:<x>,<y>,<z>[,<vx>,<vy>,<vz>]`, `--world-type flat`, `--world-seed <n>` and `--gamerule <name>=<value>` with `--new-world`,
 `--edit X,Y,Z,BLOCK@SECONDS`, and `--cam-path` with `--record`, whose times are world time here. The unit tests are in `tests/test_logic_relativity.cpp`.

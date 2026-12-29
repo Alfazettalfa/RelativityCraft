@@ -67,6 +67,7 @@ tests/data/chunks_seed12345.bin
 
 # The launcher: its finished exe, and the UI's packages (the UI itself is built into build/launcher/ui)
 /dist-launcher/
+/dist-relativitycraft/
 node_modules/
 launcher/ui/dist/
 
