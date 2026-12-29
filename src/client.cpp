@@ -58,6 +58,7 @@
 #include "falcon/game/splash_manager.hpp"
 #include "falcon/ui/sprite_manager.hpp"
 #include "falcon/game/title_screen.hpp"
+#include "falcon/game/landscape.hpp"
 #include "falcon/ui/confirm_screen.hpp"
 #include "falcon/world/level_info.hpp"
 #include "falcon/version.hpp"
@@ -69,6 +70,7 @@
 #include <array>
 #include <future>
 #include <typeinfo>
+#include <utility>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -425,6 +427,7 @@ int Client::run() {
     // What every world needs, read while the menu is up (joined when the client closes).
     // (a future from std::async waits when it goes; Apple's C++ library has no std::jthread)
     const auto worldDataAhead = std::async(std::launch::async, [&resources, gameDir] { preloadWorldData(resources.dataRoot(), gameDir / "falcon_cache"); });
+    auto landscapeLoad = std::async(std::launch::async, [files = options_.landscape] { return files && files->there(); });  // (looks at some thousand files)
     auto languageLoad = loader.submit([&]() -> LoadedLanguage {
         try {
             return {Language::load(resources, gameOptions.language), gameOptions.language, {}};
@@ -830,6 +833,8 @@ int Client::run() {
     if (options_.uuid) services.playerUuid = *options_.uuid;
     services.accessToken = options_.accessToken;
     services.standIn = options_.standIn;
+    services.landscapeFiles = options_.landscape;
+    services.minecraftLandscape = landscapeLoad.get();
     services.assetText = [&resources](const std::string& id) {
         const ResourceLocation loc = ResourceLocation::parse(id);
         return resources.readText(loc).value_or(std::string());
@@ -899,6 +904,21 @@ int Client::run() {
     std::optional<std::pair<std::string, std::string>> disconnected;  // a server session that ended: the title (a language key) and the reason, shown once the world is gone
     std::vector<std::unique_ptr<Screen>> screens;  // [0] is the main menu; others open on top
     screens.push_back(std::make_unique<TitleScreen>(navigator, services, titleOptions));
+    // RelativityCraft.exe without Minecraft's landscape asks about it before the first world opens, which waits for the answer.
+    if (options_.landscape && !services.minecraftLandscape && options_.landscape->answer() != LandscapeFiles::Answer::No) {
+        navigator.push(std::make_unique<LandscapeScreen>(navigator, *options_.landscape, [&, world = std::exchange(worldToStart, std::nullopt)](bool there) {
+            services.minecraftLandscape = there;
+            if (there) {  // (the words are Minecraft's from now on)
+                try {
+                    language = Language::load(resources, gameOptions.language);
+                    language.mergeMods(resources, gameOptions.language);
+                } catch (const std::exception& e) {
+                    falcon::log::line("landscape: the words: %s\n", e.what());
+                }
+            }
+            worldToStart = world;
+        }));
+    }
     // The screens a mod opens for itself (game/mod_screens.hpp): one window per mod, opened through the navigator like every
     // other screen, and closed the moment the mod or the world behind it is gone.
     ModScreens modScreens(navigator);
@@ -1035,6 +1055,7 @@ int Client::run() {
     std::vector<ScriptedPacks> scriptedPacks = options_.packs;
     std::vector<ScriptedHurt> scriptedHurts = options_.hurts;
     bool greeting = options_.standIn;  // the first world of RelativityCraft.exe: what to do is said in the chat
+    bool besideOldWorld = false;       // ... and that the world from before is still there, when another one was opened
     std::vector<std::pair<std::string, double>> scriptedCommands = options_.commands;  // --command TEXT@S: a chat command, run once the world is open
     std::vector<std::pair<int, double>> scriptedDistances = options_.renderDistances;
     using Clock = std::chrono::steady_clock;
@@ -1315,8 +1336,17 @@ int Client::run() {
         // A screen that asked to be closed and to start a world at once (Create New World) has a pop waiting: it is done before the world's screen goes on, or it would take that one off.
         bool appliedEarly = false;
         if (worldToStart) {
-            const std::string folder = *worldToStart;
+            std::string folder = *worldToStart;
             worldToStart.reset();
+            // The world that opens by itself is one with the landscape, once that is there. (Only that one: the player can still choose the other from the list.)
+            const std::string landscapeWorld = std::exchange(options_.landscapeWorld, {});
+            if (services.minecraftLandscape && !landscapeWorld.empty()) {
+                const auto before = readLevelInfo(gameDir / "saves" / pathFromUtf8(folder));
+                if (before && !before->minecraftLandscape) {
+                    folder = landscapeWorld;
+                    besideOldWorld = true;
+                }
+            }
             appliedEarly = navigator.apply(screens);
             if (options_.newWorld && !std::filesystem::exists(gameDir / "saves" / pathFromUtf8(folder) / "level.dat")) {
                 // A scripted run (--capture) has no menu to make a world in, so it makes one here, the same way Create New World does.
@@ -1324,6 +1354,7 @@ int Client::run() {
                 settings.name = folder;
                 settings.seedText = options_.worldSeed;
                 if (options_.standIn) settings.mode = NewWorldMode::Creative;
+                settings.minecraftLandscape = options_.standIn && services.minecraftLandscape;
                 for (const auto& [rule, value] : options_.worldRules) settings.gameRules[rule] = value;
                 if (options_.worldType == "flat") settings.type = NewWorldType::Superflat;
                 if (options_.worldType == "amplified") settings.type = NewWorldType::Amplified;
@@ -1340,8 +1371,16 @@ int Client::run() {
             auto levelInfo = readLevelInfo(gameDir / "saves" / pathFromUtf8(folder));
             if (levelInfo && options_.gameType) levelInfo->gameType = *options_.gameType;  // --gamemode
             if (levelInfo && options_.cheats) levelInfo->allowCommands = true;               // --cheats
+            if (levelInfo && options_.standIn) levelInfo->simpleHills = !levelInfo->minecraftLandscape;
             if (!levelInfo) {
                 falcon::log::line("cannot open world '%s': no readable level.dat\n", folder.c_str());
+            } else if (options_.standIn && levelInfo->minecraftLandscape && !services.minecraftLandscape && levelInfo->style != TerrainStyle::Flat) {
+                falcon::log::line("world '%s' was made with Minecraft's landscape, which is not there: not opened\n", folder.c_str());
+                leftWorld = true;  // (a --capture run does not wait for a world that is not coming)
+                navigator.push(std::make_unique<ConfirmScreen>(navigator, "This world needs Minecraft's landscape",
+                                                                "It was made with it, and on other ground what you built would stand in the air. Start the game again and let it fetch the landscape. (Options, Relativity: "
+                                                                "\"Ask About Minecraft's Landscape at the Next Start\".) The world is kept as it is.",
+                                                                language.get("gui.done"), language.get("gui.cancel"), [](bool) {}));
             } else if (session == nullptr) {
                 try {
                     session = std::make_unique<GameSession>(services, resources, window, *levelInfo);
@@ -1453,6 +1492,7 @@ int Client::run() {
             char light[96];
             std::snprintf(light, sizeof(light), "Light goes %g blocks a second here.", relativity::speedOfLight());
             session->addChatMessage(relativity::enabled() ? std::string(light) : std::string("Relativity is off: /lightspeed 20 turns it on."));
+            if (besideOldWorld) session->addChatMessage(std::string("Your world from before keeps its hills: Save and Quit, then Singleplayer."));
             session->addChatMessage(std::string("Press space twice to fly, then T, and type:"));
             session->addChatMessage(std::string("/relativity coast on   no top speed: hold W and get ever faster"));
             session->addChatMessage(std::string("/relativity boost 90%   off you go, the way you look"));
@@ -1833,7 +1873,7 @@ int Client::run() {
             memStage("after 3 s");
         }
 
-        const bool worldReadyForCapture = (!options_.play && !options_.connect) || leftWorld || options_.captureLoading ||
+        const bool worldReadyForCapture = (!options_.play && !options_.connect) || leftWorld || options_.captureLoading || dynamic_cast<LandscapeScreen*>(screens.back().get()) != nullptr ||
                                           (session != nullptr && session->ready() && !options_.benchmark);
         if (options_.capturePath && millis >= options_.captureAfterSeconds * 1000.0 && worldReadyForCapture) {
             if (!silent && audio.available()) {

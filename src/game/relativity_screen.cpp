@@ -1,5 +1,6 @@
 #include "falcon/game/relativity_screen.hpp"
 
+#include "falcon/game/landscape.hpp"
 #include "falcon/util/relativity.hpp"
 
 #include <algorithm>
@@ -66,6 +67,13 @@ void RelativityScreen::addOptions() {
     auto line = makeToggle("Show Speed", services_.options.relativityHud, kSmallWidth, [this](bool on) { services_.options.relativityHud = on; });
     line->tooltip = "A line with your speed, and how much faster the world's time goes than yours.";
     addPair(std::move(coast), std::move(line));
+    if (services_.landscapeFiles && !services_.minecraftLandscape) {
+        auto ask = makeToggle("Ask About Minecraft's Landscape at the Next Start", services_.landscapeFiles->answer() == LandscapeFiles::Answer::None, kBigWidth, [files = services_.landscapeFiles](bool on) {
+            files->setAnswer(on ? LandscapeFiles::Answer::None : LandscapeFiles::Answer::No);
+        });
+        ask->tooltip = "Forests, caves, villages and recipes come from Mojang's free server program, which the game can fetch once.";
+        addBig(std::move(ask));
+    }
 }
 
 void RelativityScreen::onClose() {

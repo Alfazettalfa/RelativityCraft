@@ -37,7 +37,9 @@ public:
 
     // The whole download of one address: the file is only in place when it is complete, and only when its SHA-1 is `expectedHash`
     // (a file that is already there and right is not fetched again: `reused`). http and https; false with `error` when it cannot be had.
-    [[nodiscard]] static bool download(const std::string& url, const std::filesystem::path& file, const std::string& expectedHash, bool& reused, long& size, std::string& error);
+    // `progress`, when it is given, is told how many bytes have come; when it returns false the download stops.
+    [[nodiscard]] static bool download(const std::string& url, const std::filesystem::path& file, const std::string& expectedHash, bool& reused, long& size, std::string& error,
+                                       const std::function<bool(long)>& progress = {});
 
 private:
     struct State;

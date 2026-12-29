@@ -2,6 +2,7 @@
 
 #include "falcon/assets/resource_source.hpp"
 #include "falcon/assets/zip_archive.hpp"
+#include "falcon/game/landscape.hpp"
 #include "falcon/net/crypto.hpp"
 #include "falcon/net/server_pack_downloader.hpp"
 #include "falcon/platform/dirs.hpp"
@@ -177,10 +178,14 @@ void useStandInGame(ClientOptions& options) {
     options.standIn = true;
     options.dataDir = tables(*home, *game);
     options.assetsDir = *home / "assets";  // (it need not be there: a file put in it is used instead of the program's own)
+    LandscapeFiles landscape{*home, *options.dataDir, game->readText("assets/minecraft/lang/en_us.json").value_or("{}")};
+    landscape.writeWords();  // (this program may have words of its own that an earlier one did not have)
+    options.landscape = std::make_shared<const LandscapeFiles>(std::move(landscape));
     options.builtInAssets = makeZipPack(std::move(*game));
     if (!options.gameDir) options.gameDir = *home;
     if (!options.play) {
         options.play = "relativity";
+        options.landscapeWorld = "relativity landscape";
         options.newWorld = true;
     }
 }

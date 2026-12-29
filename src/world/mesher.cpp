@@ -10,6 +10,46 @@
 #include <cstring>
 
 namespace falcon {
+
+std::array<float, 2> sideReach(const ModelQuad& quad) {
+    const int face = quad.cullFace;
+    if (face < 0 || face == kUp || face == kDown) return {1.0f, 0.0f};
+    const std::size_t axis = face <= kWest ? 0 : 2;
+    const float plane = (face & 1) == 0 ? 1.0f : 0.0f;  // (east and south are at 1)
+    std::array<float, 2> reach{1.0f, 0.0f};
+    for (const auto& p : quad.pos) {
+        if (std::abs(p[axis] - plane) > 0.002f) return {1.0f, 0.0f};
+        reach[0] = std::min(reach[0], p[1]);
+        reach[1] = std::max(reach[1], p[1]);
+    }
+    return reach;
+}
+
+void findFilledSides(StateRender& state) {
+    for (const int face : {kEast, kWest, kSouth, kNorth}) {
+        auto& best = state.fills[static_cast<std::size_t>(face)];
+        const std::size_t along = face <= kWest ? 2 : 0;
+        for (const ModelPart& part : state.parts) {
+            std::array<float, 2> all{0.0f, 1.0f};  // (whichever of the variants a place gets)
+            for (const ModelVariant& variant : part.variants) {
+                std::array<float, 2> own{1.0f, 0.0f};
+                for (const ModelQuad& quad : *variant.quads) {
+                    if (quad.cullFace != face || quad.type != RenderType::Opaque) continue;
+                    float from = 1.0f, to = 0.0f;
+                    for (const auto& p : quad.pos) {
+                        from = std::min(from, p[along]);
+                        to = std::max(to, p[along]);
+                    }
+                    const std::array<float, 2> reach = sideReach(quad);
+                    if (from < 0.002f && to > 0.998f && reach[1] - reach[0] > own[1] - own[0]) own = reach;
+                }
+                all = {std::max(all[0], own[0]), std::min(all[1], own[1])};
+            }
+            if (!part.variants.empty() && all[1] - all[0] > best[1] - best[0]) best = all;
+        }
+    }
+}
+
 namespace {
 
 constexpr int kPad = 18;  // the section plus a one block border on every side
@@ -588,6 +628,15 @@ struct Mesher {
                     if (s.cullSame) {
                         const Block there = padded.at(x + step[0], y + step[1], z + step[2]);
                         if (sameBlock(block, there) || (s.leaves && leavesAt(x + step[0], y + step[1], z + step[2]))) continue;  // (as above)
+                    }
+                    // The side of a snow layer, a slab or a path next to one as high (Block.shouldRenderFace). Drawn, it is seen as a dark dot wherever a pixel falls
+                    // on the seam between the two.
+                    if (quad.cullFace != kUp && quad.cullFace != kDown) {
+                        const std::array<float, 2>& filled = models.render(padded.at(x + step[0], y + step[1], z + step[2])).fills[static_cast<std::size_t>(quad.cullFace ^ 1)];
+                        if (filled[1] > filled[0]) {
+                            const std::array<float, 2> reach = sideReach(quad);
+                            if (reach[1] > reach[0] && reach[0] >= filled[0] - 0.002f && reach[1] <= filled[1] + 0.002f) continue;
+                        }
                     }
                 }
                 const std::uint32_t rgb = quad.tint >= 0 ? tint(s, x, z) : 0xFFFFFF;

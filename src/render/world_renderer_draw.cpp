@@ -818,8 +818,19 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
                 }
             }
         } else {
-            const TerrainUniforms* opaqueU = &uni_;
-            const auto drawRuns = [&](const VisibleSection& v, const TerrainUniforms& u, const std::array<int, kFacingGroups>& groups, std::uint32_t base) {
+            // With relativity, a section none of whose triangles needs cutting is drawn by the program without the stages that cut (the same picture, and
+            // the card is several times faster with it). Not with a portal in view: its program is another one.
+            staysStraight_.assign(visible_.size(), 0);
+            if (straightReady_ && !portalBound_) {
+                const auto nearest = [](float lo) { return lo > 0.0f ? lo : lo + 16.0f < 0.0f ? -(lo + 16.0f) : 0.0f; };
+                for (std::size_t i = 0; i < visible_.size(); ++i) {
+                    const VisibleSection& v = visible_[i];
+                    const float dx = nearest(v.ox), dy = nearest(v.oy), dz = nearest(v.oz);
+                    // (15 and 1: what sticks out of its block, plants above all, by less than a block)
+                    staysStraight_[i] = relativity::staysStraight({v.ox + 8.0, v.oy + 8.0, v.oz + 8.0}, 15.0, std::sqrt(static_cast<double>(dx * dx + dy * dy + dz * dz)) - 1.0, v.section->longestEdge);
+                }
+            }
+            const auto drawRuns = [&](const VisibleSection& v, const TerrainUniforms& u, const std::array<int, kFacingGroups>& groups, std::uint32_t base, gl::GLenum primitive) {
                 gl::Uniform3f(u.offset, v.ox, v.oy, v.oz);
                 const bool fadingIn = v.section->fade < 1.0f;
                 if (fadingIn) {
@@ -828,7 +839,7 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
                     gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
                 }
                 forEachRun(v, groups, [&](std::uint32_t first, std::uint32_t length) {
-                    drawArenaElements(static_cast<gl::GLsizei>(length / 4 * 6), static_cast<gl::GLint>(base + first), arenaBuffer_);
+                    drawArenaElements(static_cast<gl::GLsizei>(length / 4 * 6), static_cast<gl::GLint>(base + first), arenaBuffer_, primitive);
                     quads += length / 4;
                     ++drawCalls;
                     ++drawCommands;
@@ -841,30 +852,28 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
             // With the deferred sky, the sections that are fading in wait for it: they blend over what is behind them.
             const auto passes = [&](bool fadingTurn) {
                 const auto mine = [&](const VisibleSection& v) { return !deferSky || (v.section->fade < 1.0f) == fadingTurn; };
-                if (solidReady_) {
-                    worldSolid_.use();
-                    bindTerrainState(uniSolid_);
+                const auto turn = [&](const ShaderProgram& program, const TerrainUniforms& u, bool solid, bool straight) {
+                    if (straight && std::find(staysStraight_.begin(), staysStraight_.end(), 1) == staysStraight_.end()) return;
+                    const gl::GLenum primitive = straight ? gl::TRIANGLES : terrainPrimitive();
+                    program.use();
+                    bindTerrainState(u);
                     gl::BindVertexArray(arenaVao_);
-                    opaqueU = &uniSolid_;
-                } else {
-                    world_.use();
-                    bindTerrainState(uni_);
-                    gl::BindVertexArray(arenaVao_);
-                    gl::Uniform1f(uni_.alphaCut, 0.0f);
-                }
-                for (const VisibleSection& v : visible_) {  // opaque, nearest first: hidden pixels are rejected early
-                    if (v.section->opaqueVertices != 0 && mine(v)) drawRuns(v, *opaqueU, v.section->opaqueGroups, v.section->arenaBase);
-                }
+                    if (!solid || !solidReady_) gl::Uniform1f(u.alphaCut, solid ? 0.0f : 0.5f);
+                    for (std::size_t i = 0; i < visible_.size(); ++i) {  // nearest first: hidden pixels are rejected early
+                        const VisibleSection& v = visible_[i];
+                        const GpuSection& s = *v.section;
+                        if ((solid ? s.opaqueVertices : s.cutoutVertices) == 0 || (staysStraight_[i] != 0) != straight || !mine(v)) continue;
+                        if (solid) drawRuns(v, u, s.opaqueGroups, s.arenaBase, primitive);
+                        else drawRuns(v, u, s.cutoutGroups, s.arenaBase + static_cast<std::uint32_t>(s.opaqueVertices), primitive);
+                    }
+                };
+                if (solidReady_) turn(worldSolid_, uniSolid_, true, false);
+                else turn(world_, uni_, true, false);
+                turn(straightSolid_, uniStraightSolid_, true, true);
                 // The cutout pass keeps its alpha test (a leaf pixel has to be thrown away, not blended): its program is bound again
                 // here, since the opaque pass above drew with the discard-free one.
-                world_.use();
-                bindTerrainState(uni_);
-                gl::BindVertexArray(arenaVao_);
-                gl::Uniform1f(uni_.alphaCut, 0.5f);
-                for (const VisibleSection& v : visible_) {
-                    if (v.section->cutoutVertices != 0 && mine(v))
-                        drawRuns(v, uni_, v.section->cutoutGroups, v.section->arenaBase + static_cast<std::uint32_t>(v.section->opaqueVertices));
-                }
+                turn(world_, uni_, false, false);
+                turn(straight_, uniStraight_, false, true);
             };
             passes(false);
             if (deferSky) {

@@ -454,6 +454,42 @@ void testJumps() {
     rel::setSpeedOfLight(0.0);
 }
 
+// A section that is drawn without the stages that cut must not hold an edge that they would have cut; and most far ones must be drawn so, or it is no use.
+void testStraight() {
+    rel::setSpeedOfLight(20.0);
+    std::mt19937 dice(5);
+    std::uniform_real_distribution<double> one(-1.0, 1.0);
+    const auto direction = [&] {
+        for (;;) {
+            const rel::Vec v{one(dice), one(dice), one(dice)};
+            const double l = rel::length(v);
+            if (l > 0.05 && l < 1.0) return rel::Vec{v[0] / l, v[1] / l, v[2] / l};
+        }
+    };
+    int straight = 0, wrong = 0, farAndSlow = 0, farSlowStraight = 0;
+    for (int i = 0; i < 20000; ++i) {
+        const double speed = i % 4 == 0 ? 0.01 : i % 4 == 1 ? 0.2 : 1.0 - std::pow(10.0, -4.0 * std::abs(one(dice)));
+        const rel::Vec way = direction(), to = direction();
+        rel::setObserver({way[0] * speed, way[1] * speed, way[2] * speed});
+        const double far = 200.0 * std::abs(one(dice)), longest = 0.5 + 8.0 * std::abs(one(dice)), radius = 15.0;
+        const rel::Vec centre{to[0] * far, to[1] * far, to[2] * far};
+        const bool whole = rel::staysStraight(centre, radius, std::max(0.0, far - radius), longest);
+        if (far > 100.0 && speed < 0.05) ++farAndSlow, farSlowStraight += whole;
+        if (!whole) continue;
+        ++straight;
+        for (int k = 0; k < 20; ++k) {
+            const rel::Vec off = direction(), along = direction();
+            const double out = (radius - longest) * std::abs(one(dice)), half = 0.5 * longest;
+            const rel::Vec m{centre[0] + off[0] * out, centre[1] + off[1] * out, centre[2] + off[2] * out};
+            if (rel::cutsOfEdge({m[0] - along[0] * half, m[1] - along[1] * half, m[2] - along[2] * half}, {m[0] + along[0] * half, m[1] + along[1] * half, m[2] + along[2] * half}) != 1) ++wrong;
+        }
+    }
+    LCHECK(wrong == 0 && straight > 1000 && farAndSlow > 500 && farSlowStraight == farAndSlow);
+    rel::setObserver({0.0, 0.0, 0.0});
+    LCHECK(rel::staysStraight({0.0, 0.0, 0.0}, 15.0, 0.0, 20.0));  // at rest nothing is bent
+    rel::setSpeedOfLight(0.0);
+}
+
 }  // namespace
 
 void testRelativity() {
@@ -470,4 +506,5 @@ void testRelativity() {
     testUsualFlight();
     testEyes();
     testJumps();
+    testStraight();
 }

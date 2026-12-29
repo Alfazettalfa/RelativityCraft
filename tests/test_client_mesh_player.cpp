@@ -1,6 +1,69 @@
 // Client tests: mesh, player.
 #include "test_support.hpp"
 
+namespace {
+
+// Slabs of any height, so to say: the state's own number says how high they are.
+class LowBlocks : public falcon::BlockRenderProvider {
+public:
+    explicit LowBlocks(std::vector<std::pair<falcon::Block, float>> heights) {
+        for (const auto& [block, height] : heights) {
+            auto quads = std::make_shared<std::vector<falcon::ModelQuad>>();
+            for (int face = 0; face < falcon::kFaceCount; ++face) {
+                falcon::ModelQuad q;
+                q.face = static_cast<std::uint8_t>(face);
+                q.cullFace = static_cast<std::int8_t>(face == falcon::kUp ? -1 : face);
+                const std::size_t axis = static_cast<std::size_t>(face / 2), a = axis == 1 ? 0 : 1, b = 3 - axis - a;
+                const float corners[4][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+                for (std::size_t i = 0; i < 4; ++i) {
+                    q.pos[i][axis] = face % 2 == 0 ? 1.0f : 0.0f;
+                    q.pos[i][a] = corners[i][0];
+                    q.pos[i][b] = corners[i][1];
+                    q.pos[i][1] *= height;
+                }
+                quads->push_back(q);
+            }
+            falcon::StateRender s;
+            s.kind = falcon::RenderKind::Model;
+            falcon::ModelPart part;
+            part.totalWeight = 1;
+            falcon::ModelVariant variant;
+            variant.quads = quads;
+            part.variants.push_back(variant);
+            s.parts.push_back(part);
+            falcon::findFilledSides(s);
+            states_[falcon::stateId(block)] = s;
+        }
+    }
+    const falcon::StateRender& render(falcon::Block b) const override {
+        const auto it = states_.find(falcon::stateId(b));
+        return it != states_.end() ? it->second : air_;
+    }
+
+private:
+    std::unordered_map<std::uint16_t, falcon::StateRender> states_;
+    falcon::StateRender air_;
+};
+
+}  // namespace
+
+// The side between two low blocks is drawn only where one stands out over the other.
+void test_mesher_low_blocks() {
+    const falcon::Block low = blockNamed("snow"), high = blockNamed("farmland");
+    const LowBlocks models({{low, 0.25f}, {high, 0.5f}});
+    CHECK((models.render(low).fills[falcon::kEast] == std::array<float, 2>{0.0f, 0.25f}) && models.render(falcon::Block::Air).fills[falcon::kEast][1] == 0.0f);
+    const auto quads = [&](falcon::Block a, falcon::Block b) {
+        falcon::Level level = makeFloorLevel(1);
+        level.setBlock(4, 100, 4, a);
+        level.setBlock(5, 100, 4, b);
+        const falcon::SectionMesh mesh = falcon::meshSection(falcon::snapshotNeighborhood(level, 0, (100 + 64) / 16, 0), models, 0, 96, 0);
+        return (mesh.opaque.size() + mesh.cutout.size()) / 4;
+    };
+    CHECK(quads(low, falcon::Block::Air) == 6);
+    CHECK(quads(low, low) == 10 && quads(high, high) == 10);  // (the two sides that touch are gone)
+    CHECK(quads(low, high) == 11 && quads(high, low) == 11);  // (the higher one shows its side, the lower one does not)
+}
+
 #include "falcon/util/distance_sort.hpp"
 #include "falcon/util/facing_runs.hpp"
 

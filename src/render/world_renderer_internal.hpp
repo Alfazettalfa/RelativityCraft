@@ -19,9 +19,9 @@ inline bool optionOff(const char* name) { return std::getenv(name) != nullptr; }
 // On 3.2 and newer (or with ARB_draw_elements_base_vertex) that is glDrawElementsBaseVertex. OpenGL 3.1 has neither, so the vertex array's
 // pointers are moved to where the section's vertices start (the buffer is bound first: the attribute calls read the ARRAY_BUFFER binding) and
 // the shared list is drawn from its start, which is the same thing one draw at a time.
-inline void drawArenaElements(gl::GLsizei count, gl::GLint baseVertex, gl::GLuint vertexBuffer) {
+inline void drawArenaElements(gl::GLsizei count, gl::GLint baseVertex, gl::GLuint vertexBuffer, gl::GLenum primitive = terrainPrimitive()) {
     if (gl::DrawElementsBaseVertex != nullptr) {
-        gl::DrawElementsBaseVertex(terrainPrimitive(), count, gl::UNSIGNED_INT, nullptr, baseVertex);
+        gl::DrawElementsBaseVertex(primitive, count, gl::UNSIGNED_INT, nullptr, baseVertex);
         return;
     }
     gl::BindBuffer(gl::ARRAY_BUFFER, vertexBuffer);
@@ -35,7 +35,7 @@ inline void drawArenaElements(gl::GLsizei count, gl::GLint baseVertex, gl::GLuin
     gl::VertexAttribPointer(4, 1, gl::SHORT, 0, sizeof(MeshVertex), at(6));
     gl::VertexAttribPointer(5, 1, gl::UNSIGNED_BYTE, 1, sizeof(MeshVertex), at(18));
     gl::VertexAttribPointer(6, 1, gl::UNSIGNED_BYTE, 0, sizeof(MeshVertex), at(19));
-    gl::DrawElements(terrainPrimitive(), count, gl::UNSIGNED_INT, nullptr);
+    gl::DrawElements(primitive, count, gl::UNSIGNED_INT, nullptr);
 }
 
 // The attribute layout of a MeshVertex for the vertex array and array buffer that are bound.

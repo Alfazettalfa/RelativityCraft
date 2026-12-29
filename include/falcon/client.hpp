@@ -79,11 +79,15 @@ struct ScriptedBossBar {
     int style = 0;  // BossBarStyle's number: 0 the bar, 1 six notches, 2 ten, 3 twelve, 4 twenty
 };
 
+struct LandscapeFiles;
+
 struct ClientOptions {
     std::optional<std::filesystem::path> assetsDir;  // --assets <dir>
     std::optional<std::filesystem::path> dataDir;    // --data <dir>: the game's exported data (registries.json, ...); default: next to the assets folder
     bool standIn = false;                            // RelativityCraft.exe, which plays with the files it carries (stand_in_game.hpp): no servers, a slow light from the start
     std::shared_ptr<const ResourceSource> builtInAssets;  // ... and those files, read from inside the program: no folder has to be found then
+    std::shared_ptr<const LandscapeFiles> landscape;      // ... and where Minecraft's own landscape goes once the player has fetched it (game/landscape.hpp)
+    std::string landscapeWorld;                           // ... and the world to open then instead of --play's, when that is one from before the landscape
     bool borderless = false;                         // --borderless: no title bar or frame (the top edge of the window moves it)
     std::optional<std::string> language;             // --language <code>: start in this language (e.g. de_de)
     std::optional<std::string> username;             // --username <name>: the player's name (the launcher passes the account's)

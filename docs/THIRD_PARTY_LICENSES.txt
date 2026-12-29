@@ -1,6 +1,8 @@
 RelativityCraft.exe is a modified version of Falcon (https://github.com/itarqos5/Falcon), Apache License 2.0: see LICENSE.txt and MODIFICATIONS.md.
 The program contains the texture pack and the libraries below, each under its own licence. It contains no files of Minecraft. At its first start it fetches tables of
-names, numbers and boxes that were taken from Minecraft (falcon-data-26.3.zip) from the release of Falcon that publishes them. Minecraft is a trademark of
+names, numbers and boxes that were taken from Minecraft (falcon-data-26.3.zip) from the release of Falcon that publishes them. If the
+player agrees to Mojang's terms (https://www.minecraft.net/en-us/eula), it also fetches Mojang's server program from Mojang and takes the landscape, the recipes and
+the words out of it; they are Mojang's, for that player's own use, and are not to be passed on. Minecraft is a trademark of
 Mojang AB / Microsoft, who have no part in this.
 
 

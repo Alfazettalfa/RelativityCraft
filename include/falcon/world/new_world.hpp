@@ -33,6 +33,8 @@ struct NewWorldSettings {
     std::map<std::string, std::string> gameRules;
     // The data packs chosen in the More tab, by their id ("file/MyPack.zip"); the world starts with the game's own data.
     std::vector<std::string> dataPacks;
+    // The world is made with Minecraft's own landscape (level.dat keeps it: RelativityCraft.exe also has worlds from before it had one, see LevelInfo).
+    bool minecraftLandscape = false;
 
     // The values the game really uses (WorldCreationUiState): Hardcore forces Hard difficulty, no
     // cheats and no bonus chest.

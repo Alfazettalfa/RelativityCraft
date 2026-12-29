@@ -17,6 +17,7 @@ namespace falcon {
 
 class GameSession;
 class ShaderPacks;
+struct LandscapeFiles;
 
 // Everything the screens share. Screens hold a reference and pass it on to the screens they open.
 namespace jvm {
@@ -80,6 +81,10 @@ struct ScreenServices {
     // How fast light goes, in blocks a second (0: relativity is off), kept in the options. Between two speeds it changes at once; to turn relativity on or
     // off the world is left and opened again, since other programs draw it then. Returns what the player should be told, if anything.
     std::function<std::string(double blocksPerSecond)> setSpeedOfLight;
+    // Minecraft's own landscape for RelativityCraft.exe (landscape.hpp): whether it is there, and what the settings need to ask about it again (null in Falcon,
+    // which plays with the player's own copy of the game).
+    bool minecraftLandscape = false;
+    std::shared_ptr<const LandscapeFiles> landscapeFiles;
 };
 
 // A button handler that opens screen T on top of the current one (T's constructor takes the

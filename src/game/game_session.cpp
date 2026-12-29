@@ -200,7 +200,7 @@ std::shared_ptr<const ItemRegistry> loadItems(const ScreenServices& services, co
 // The game-exact world generator for this world's type (normal, amplified), or null for Superflat and when the game's
 // data cannot be read (the simple built-in terrain is used then).
 std::shared_ptr<const worldgen::OverworldGenerator> makeOverworld(const std::filesystem::path& dataDir, const BlockRegistry& registry, const LevelInfo& info) {
-    if (info.remote) return nullptr;  // (a server makes the world)
+    if (info.remote || info.simpleHills) return nullptr;  // (a server makes the world, or it is one from before the landscape)
     const char* preset = worldgen::worldPresetFor(info.style);
     if (preset == nullptr) return nullptr;
     worldgen::GeneratorOptions options;

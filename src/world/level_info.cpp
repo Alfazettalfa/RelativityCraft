@@ -53,6 +53,7 @@ std::optional<LevelInfo> readLevelInfo(const std::filesystem::path& worldDir) {
     if (own == nullptr) own = data->get("ApexClient");  // (worlds made while the game was still called Apex Client are Falcon's too)
     if (own != nullptr) {
         info.madeByFalcon = true;
+        info.minecraftLandscape = own->getBool("minecraft_landscape");
         const std::string type = own->getString("world_type");
         if (type == "minecraft:flat") {
             info.style = TerrainStyle::Flat;

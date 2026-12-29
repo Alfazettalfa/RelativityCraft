@@ -1,6 +1,8 @@
 // Client tests: audio, zip, save.
 #include "test_support.hpp"
 
+#include "falcon/game/landscape.hpp"
+
 void test_audio_mixer() {
     using falcon::AudioEngine;
     AudioEngine engine(AudioEngine::Mode::Offline, 48000);
@@ -255,6 +257,59 @@ void test_zip_archive() {
 
 void writeText(const std::filesystem::path& file, const std::string& text) {
     writeBytes(file, std::vector<unsigned char>(text.begin(), text.end()));
+}
+
+// Minecraft's own landscape, taken out of the server program (a tiny one made here): all of it or nothing, and it notices when something is gone.
+void test_landscape() {
+    namespace fs = std::filesystem;
+    const fs::path base = fs::temp_directory_path() / "falcon_landscape_test";
+    fs::remove_all(base);
+    const auto readAll = [](const fs::path& file) {
+        std::ifstream in(file, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    };
+    const falcon::LandscapeFiles files{base / "home", base / "home" / "tables", R"({"menu.quit":"Our Quit","options.ours":"Ours"})"};
+    using Answer = falcon::LandscapeFiles::Answer;
+    CHECK(files.answer() == Answer::None && !files.there());
+    files.setAnswer(Answer::No);
+    CHECK(files.answer() == Answer::No);
+    files.setAnswer(Answer::Yes);
+    CHECK(files.answer() == Answer::Yes);
+    files.setAnswer(Answer::None);
+    CHECK(files.answer() == Answer::None);
+
+    const std::vector<unsigned char> inner = makeZip({
+        {"data/", "", false},
+        {"data/minecraft/recipe/stick.json", "{}", true},
+        {"data/minecraft/worldgen/biome/plains.json", R"({"a":1})", false},
+        {"data/minecraft/advancement/story/root.json", "[]", false},
+        {"data/minecraft/advancement/recipes/misc/stick.json", "never read", false},
+        {"data/../../escaped.json", "no", false},
+        {"net/minecraft/Program.class", "not data", false},
+        {"assets/minecraft/lang/en_us.json", R"({"menu.quit":"Their Quit"})", false},
+    });
+    const std::vector<unsigned char> outer = makeZip({{"META-INF/versions/26.3/server-26.3.jar", std::string(inner.begin(), inner.end()), false}});
+    writeText(files.data / "registries.json", "kept");
+    std::string error;
+    std::atomic<std::size_t> ticks{0};
+    CHECK(!falcon::unpackLandscape({1, 2, 3}, files, {}, error) && !error.empty() && !files.there());
+    CHECK(falcon::unpackLandscape(outer, files, [&](std::size_t, std::size_t all) { if (all == 3) ++ticks; }, error));
+    CHECK(ticks == 3 && files.there());
+    CHECK(readAll(files.data / "data/minecraft/recipe/stick.json") == "{}" && readAll(files.data / "data/minecraft/worldgen/biome/plains.json") == R"({"a":1})");
+    CHECK(!fs::exists(files.data / "data/minecraft/advancement/recipes") && !fs::exists(files.data / "data.new") && !fs::exists(base / "home" / "escaped.json"));
+    CHECK(readAll(files.data / "registries.json") == "kept");
+    // Their words, and ours where they have none.
+    const std::string words = readAll(files.home / "assets/minecraft/lang/en_us.json");
+    CHECK(words.find("Their Quit") != std::string::npos && words.find("Our Quit") == std::string::npos && words.find("\"options.ours\":\"Ours\"") != std::string::npos);
+
+    // A wrong file leaves what is there alone; a file that has gone or has another size is noticed; unpacking again makes it whole.
+    CHECK(!falcon::unpackLandscape(makeZip({{"x", "y", false}}), files, {}, error) && files.there());
+    writeText(files.data / "data/minecraft/recipe/stick.json", "{ }");
+    CHECK(!files.there());
+    CHECK(falcon::unpackLandscape(outer, files, {}, error) && files.there());
+    fs::remove(files.data / "data/minecraft/recipe/stick.json");
+    CHECK(!files.there());
+    fs::remove_all(base);
 }
 
 // --- tiny NBT writer for the tests (big-endian, like the real format) ---

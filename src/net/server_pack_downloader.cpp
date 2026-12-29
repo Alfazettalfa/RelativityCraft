@@ -73,7 +73,7 @@ std::wstring widen(const std::string& utf8) {
 
 // WinHTTP: the system's proxy settings and certificates, no library to ship. The answer is written to `part` as it comes, and a redirect is
 // followed (a server's pack is usually a CDN address that redirects).
-bool fetchToFile(const WebAddress& address, const std::filesystem::path& part, long& size, std::string& error) {
+bool fetchToFile(const WebAddress& address, const std::filesystem::path& part, long& size, std::string& error, const std::function<bool(long)>& progress) {
     HINTERNET session = WinHttpOpen(L"Falcon", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (session == nullptr) session = WinHttpOpen(L"Falcon", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (session == nullptr) {
@@ -121,6 +121,11 @@ bool fetchToFile(const WebAddress& address, const std::filesystem::path& part, l
                         ok = false;
                         break;
                     }
+                    if (progress && !progress(size)) {
+                        error = "it was stopped";
+                        ok = false;
+                        break;
+                    }
                 }
                 file.close();
                 if (!file) {
@@ -140,7 +145,7 @@ bool fetchToFile(const WebAddress& address, const std::filesystem::path& part, l
 
 // HTTP/1.1 over OpenSSL (platform/tls_http.cpp), one connection for one download. Only https: a plain address is what the game's own client
 // could fetch, but nothing here can (there is no HTTP stack of the system to borrow on these systems).
-bool fetchToFile(const WebAddress& address, const std::filesystem::path& part, long& size, std::string& error) {
+bool fetchToFile(const WebAddress& address, const std::filesystem::path& part, long& size, std::string& error, const std::function<bool(long)>& progress) {
     if (!address.secure) {
         error = "Falcon can only fetch resource packs over https on this system (the server gave " + address.host + ")";
         return false;
@@ -160,7 +165,7 @@ bool fetchToFile(const WebAddress& address, const std::filesystem::path& part, l
         error = "cannot write " + part.string();
         return false;
     }
-    bool tooBig = false, wrote = true;
+    bool tooBig = false, wrote = true, stopped = false;
     bool reusable = false;
     std::string bodyError;
     readHttpBody(
@@ -173,11 +178,13 @@ bool fetchToFile(const WebAddress& address, const std::filesystem::path& part, l
             file.write(data, static_cast<std::streamsize>(count));
             if (!file) wrote = false;
             size += static_cast<long>(count);
-            return wrote;
+            if (progress && !progress(size)) stopped = true;
+            return wrote && !stopped;
         },
         reusable, bodyError);
     file.close();
     if (tooBig) error = "the pack is larger than 128 MB, which no resource pack is";
+    else if (stopped) error = "it was stopped";
     else if (!wrote) error = "the pack could not be written to " + part.string();
     else if (!bodyError.empty() && bodyError != "cancelled") error = bodyError;  // (the connection broke part way: the hash will not match either)
     else if (size == 0) error = "the server sent an empty pack";
@@ -258,7 +265,7 @@ std::vector<ServerPackDownloader::Done> ServerPackDownloader::takeFinished() {
 }
 
 bool ServerPackDownloader::download(const std::string& url, const std::filesystem::path& file, const std::string& expectedHash, bool& reused, long& size,
-                                    std::string& error) {
+                                    std::string& error, const std::function<bool(long)>& progress) {
     reused = false;
     size = 0;
     error.clear();
@@ -282,7 +289,7 @@ bool ServerPackDownloader::download(const std::string& url, const std::filesyste
     std::filesystem::path part = file;
     part += ".part";
     std::filesystem::remove(part, ec);
-    if (!fetchToFile(address, part, size, error)) {
+    if (!fetchToFile(address, part, size, error, progress)) {
         std::filesystem::remove(part, ec);
         return false;
     }

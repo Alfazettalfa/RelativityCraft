@@ -27,6 +27,8 @@ int main() {
     test_sound_system_and_music();
     test_now_playing_toast();
     test_zip_archive();
+    test_mesher_low_blocks();
+    test_landscape();
     test_glsl_preprocessor();
     test_shader_pack_layouts();
     test_shader_pack_profiles();

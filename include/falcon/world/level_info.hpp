@@ -23,6 +23,10 @@ struct LevelInfo {
     // Whether Falcon made this world (Create New World leaves its own note in level.dat). A world made by
     // Minecraft has real terrain in region files that Falcon cannot read: it can only show a generated stand-in.
     bool madeByFalcon = false;
+    // RelativityCraft.exe has Minecraft's landscape only once the player has fetched it. A world is kept as its seed and what was changed in it, so one from
+    // before that must keep its simple hills (what was built would stand in the air or under the ground), and one made with it cannot do without.
+    bool minecraftLandscape = false;  // made with it
+    bool simpleHills = false;         // (not in level.dat: set by the one who opens the world) make the simple hills even though the landscape is there
     bool remote = false;  // not a world of this computer: the session plays on a server (nothing is generated or saved)
     // The world's game rules as level.dat keeps them (Data.GameRules, a compound of strings). A rule missing here has never
     // been changed since the world was made; the save file's own rules (from /gamerule) are applied over these.

@@ -104,7 +104,15 @@ struct StateRender {
     bool plant = false;
     // Leaves: drawn see-through (Cutout) under Fancy graphics, or solid (Opaque) under Fast, per the "Leaves" video option.
     bool leaves = false;
+    // For the four sides, from what height to what height the block fills its whole width there with something solid (snow layers, slabs, carpets, paths): a face of
+    // the block next to it that lies within that is not drawn (Block.shouldRenderFace). From 1 to 0: it does not.
+    std::array<std::array<float, 2>, kFaceCount> fills{{{1, 0}, {1, 0}, {1, 0}, {1, 0}, {1, 0}, {1, 0}}};
 };
+
+// The heights a quad reaches from and to when it lies in the plane between its block and the one on its cullFace side, a side; from 1 to 0 when it does not.
+[[nodiscard]] std::array<float, 2> sideReach(const ModelQuad& quad);
+// Works out `fills` from the quads of a model.
+void findFilledSides(StateRender& state);
 
 // Grass, ferns, flowers and the other small growth that lies on the ground, by block name (with or without "minecraft:"). Not crops, saplings or mushrooms.
 [[nodiscard]] bool isGroundPlant(std::string_view name);

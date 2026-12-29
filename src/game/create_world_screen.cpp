@@ -330,6 +330,7 @@ void CreateWorldScreen::create() {
                                  std::chrono::system_clock::now().time_since_epoch())
                                  .count();
     std::string error;
+    settings_.minecraftLandscape = services_.standIn && services_.minecraftLandscape;
     if (!createWorldFolder(savesDir(), folder, settings_, seed, now, error)) {
         // The game shows a toast here; this client has none yet, so the screen simply stays open.
         falcon::log::line("could not create the world '%s': %s\n", folder.c_str(), error.c_str());

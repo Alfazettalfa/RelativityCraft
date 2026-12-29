@@ -6,7 +6,6 @@
 The predictions are in pixels.py: a ray through every pixel, turned into the world's frame by velocity addition. Nothing is shared with the game's code.
 """
 import concurrent.futures
-import contextlib
 import math
 import multiprocessing
 import os
@@ -14,6 +13,7 @@ import pathlib
 import shutil
 import subprocess
 import sys
+import threading
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from pixels import Picture, View, dot, hit_box, norm, read_log, shift_colour  # noqa: E402
@@ -37,7 +37,36 @@ for k in range(16):
 EXTREME = (8.5, -45.0, 8.5)
 
 
-FLIGHTS = contextlib.nullcontext()
+AT_ONCE = 2  # games at the same time: more of them only wait for the card, and for each other
+FLIGHTS = threading.BoundedSemaphore(AT_ONCE)
+
+
+def finish(command, log, environment, limit=90):
+    """Runs a game to its end. One that takes too long is asked to close and never killed: a killed one can leave its work on the card, where nothing but a restart ends it."""
+    with open(log, "w", encoding="utf-8", errors="replace") as out:
+        game = subprocess.Popen([str(c) for c in command], stdout=out, stderr=subprocess.STDOUT, env=environment)
+        try:
+            return game.wait(limit)
+        except subprocess.TimeoutExpired:
+            if sys.platform == "win32":
+                import ctypes
+                from ctypes import wintypes
+                user = ctypes.windll.user32
+
+                def close(window, _):
+                    owner = wintypes.DWORD()
+                    user.GetWindowThreadProcessId(window, ctypes.byref(owner))
+                    if owner.value == game.pid:
+                        user.PostMessageW(window, 0x10, 0, 0)  # WM_CLOSE
+                    return True
+                user.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(close), 0)
+            else:
+                game.terminate()
+        try:
+            game.wait(30)
+        except subprocess.TimeoutExpired:
+            sys.exit(f"the game (process {game.pid}) does not close: it may be stuck in the graphics driver, so no other one is started")
+        return 0xDEAD
 
 
 class Lab:
@@ -56,16 +85,14 @@ class Lab:
             (folder / "path.txt").write_text("".join(f"{t} {' '.join(map(str, path(t)))}\n" for t in range(-3, 400)), encoding="utf-8")
             command += ["--cam-path", folder / "path.txt", "--cam", ",".join(map(str, path(0)))]
         for attempt in range(3):  # (a run that dies is said out loud and tried again: a measurement is of the runs that finish)
-            try:  # (FALCON_FRAME_AHEAD: without it a hidden game queues a thousand frames in the driver before the first one is read)
-                with FLIGHTS:
-                    done = subprocess.run([str(c) for c in command], capture_output=True, text=True, errors="replace", timeout=90, env=dict(os.environ, FALCON_NO_PACING="1", FALCON_FRAME_AHEAD="2", FALCON_LOG_DIR=str(folder)))
-            except subprocess.TimeoutExpired as late:  # (a crash on a thread of the game's leaves its window standing)
-                done = subprocess.CompletedProcess(command, 0xDEAD, str(late.stdout or ""), "")
-            if done.returncode == 0:
+            # (FALCON_FRAME_AHEAD: without it a hidden game queues a thousand frames in the driver before the first one is read)
+            with FLIGHTS:
+                code = finish(command, folder / "game.txt", dict(os.environ, FALCON_NO_PACING="1", FALCON_FRAME_AHEAD="2", FALCON_LOG_DIR=str(folder)))
+            if code == 0:
                 break
-            print(f"!! {name}: the game crashed (exit {done.returncode:#x}), attempt {attempt + 1}", flush=True)
+            print(f"!! {name}: the game " + ("did not finish and was closed" if code == 0xDEAD else f"crashed (exit {code:#x})") + f", attempt {attempt + 1}", flush=True)
         else:
-            raise RuntimeError(f"{name}: exit {done.returncode}\n{done.stdout[-1500:]}{done.stderr[-500:]}")
+            raise RuntimeError(f"{name}: exit {code}\n" + (folder / "game.txt").read_text(encoding="utf-8", errors="replace")[-2000:])
         pictures = sorted((folder / "frames").glob("*.png"))
         return pictures, read_log(folder / "log.jsonl")[-len(pictures):]
 
@@ -91,7 +118,7 @@ def what_is_there(view, px, py, markers):
     return what, d
 
 
-def share(semaphore):  # (at most ten games at once, however many processes work out pictures)
+def share(semaphore):  # (at most AT_ONCE games at once, however many processes work out pictures)
     global FLIGHTS
     FLIGHTS = semaphore
 
@@ -147,7 +174,7 @@ def one_view(task):
 def pictures(lab):
     tasks = [(lab, beta, yaw, False) for beta in (0.0, 0.5, 0.9, 0.99) for yaw in (0, 90, 180)]
     tasks += [(lab, 0.0, 180, True)] + [(lab, beta, 0, True) for beta in (0.99, 0.9999, 0.999999, 0.99999999)]
-    with concurrent.futures.ProcessPoolExecutor(8, initializer=share, initargs=(multiprocessing.BoundedSemaphore(10),)) as pool:
+    with concurrent.futures.ProcessPoolExecutor(8, initializer=share, initargs=(multiprocessing.BoundedSemaphore(AT_ONCE),)) as pool:
         results = list(pool.map(one_view, tasks))
     # the colour each face has at rest, from the pictures at speed 0
     rest = {}
@@ -206,7 +233,7 @@ def one_turn(task):
 
 def turning(lab):
     tasks = [(lab, beta, rate) for beta in (0.0, 0.5) for rate in (0, 100, -300)]
-    with concurrent.futures.ProcessPoolExecutor(6, initializer=share, initargs=(multiprocessing.BoundedSemaphore(6),)) as pool:
+    with concurrent.futures.ProcessPoolExecutor(6, initializer=share, initargs=(multiprocessing.BoundedSemaphore(AT_ONCE),)) as pool:
         print("\nTurning the head (light at 1 block/s, eyes 0.5 blocks before the neck)")
         print(f"{'body':>6} {'turning':>10} {'eyes should go':>15} {'off by':>10} {'block pixels':>13} {'pixels wrong':>16}")
         for beta, rate, speed, off, shown, wrong, total in pool.map(one_turn, tasks):

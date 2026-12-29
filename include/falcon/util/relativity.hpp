@@ -91,6 +91,9 @@ void setObserver(const Vec& beta);
 void setSource(const Vec& beta, double distance);
 // How many straight pieces an edge of a block is drawn in (it is seen bent): for what is laid on the terrain, which the card cuts up the same way.
 [[nodiscard]] int cutsOfEdge(const Vec& a, const Vec& b);
+// Whether no edge of up to `longest` blocks needs a cut whose ends are within `radius` of `centre` and whose middle is no nearer than `nearest` (true only when it
+// is certain). Most of the terrain, most of the time: it is drawn without the stages that cut, which cost the card far more than all the rest of it.
+[[nodiscard]] bool staysStraight(const Vec& centre, double radius, double nearest, double longest);
 void clearSource();
 
 // Draws without relativity while it lives: the hand, the icons.

@@ -1079,6 +1079,7 @@ const StateRender* BlockModels::bake(Block block) const {
                 out->type = type2;
             }
         }
+        if (out->kind == RenderKind::Model) findFilledSides(*out);
     }
     const StateRender* raw = out.get();
     owned_.push_back(std::move(out));

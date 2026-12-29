@@ -416,6 +416,7 @@ private:
         // stored in that order, so the draw can skip the directions that turn away from the camera.
         std::array<int, kFacingGroups> opaqueGroups{}, cutoutGroups{};  // vertices per group, in mesh order
         bool hasEndPortal = false;  // holds an End portal or gateway face
+        float longestEdge = 0.0f;   // of its opaque and cutout triangles, in blocks (relativity::staysStraight)
         // The Chunk Fade option: a section that has just been built is drawn blended, from nothing (fade 0) to itself (1) over that many seconds.
         bool fadeSeen = false;    // it has been through a frame since it was built
         float fade = 1.0f;
@@ -576,6 +577,11 @@ private:
         gl::GLint relModel = -1, relModelOn = -1;  // (util/relativity.hpp)
     };
     TerrainUniforms uni_, uniSolid_;
+    // With relativity: the same two without the stages that bend the triangles, for the sections whose triangles all stay whole (relativity::staysStraight).
+    ShaderProgram straight_, straightSolid_;
+    TerrainUniforms uniStraight_, uniStraightSolid_;
+    bool straightReady_ = false;
+    std::vector<unsigned char> staysStraight_;  // for each of visible_
     // The same two programs with the End portals' starfield compiled in (made when a portal first comes into view).
     ShaderProgram portalWorld_, portalWorldSolid_;
     TerrainUniforms portalUni_, portalUniSolid_;

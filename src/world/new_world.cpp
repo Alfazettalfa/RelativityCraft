@@ -176,6 +176,7 @@ NbtTag buildLevelDat(const NewWorldSettings& settings, std::int64_t seed, std::i
     // This client's own note of the chosen world preset; nothing generates a world from it yet.
     NbtTag falconNote = NbtTag::compound();
     falconNote.put("world_type", NbtTag::ofString(typeName(settings.type)));
+    if (settings.minecraftLandscape) falconNote.put("minecraft_landscape", NbtTag::ofBool(true));
 
     // The world's game rules, as the game keeps them (Data.GameRules, a compound of strings): every rule with the value
     // the world starts with, and the ones the player changed in the More tab over those.

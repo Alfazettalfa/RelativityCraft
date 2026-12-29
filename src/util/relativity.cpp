@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <numbers>
 
 namespace falcon::relativity {
 namespace {
@@ -389,6 +390,23 @@ int cutsOfEdge(const Vec& a, const Vec& b) {  // (the same sum as cuts() of the 
         bend = std::max(bend, std::sqrt(crossSquared(u, n)));
     }
     return static_cast<int>(std::clamp(std::ceil(20.0 * std::sqrt(bend) / std::max(least, 0.25) * length(along) / std::max(length(middle), 0.05)), 1.0, 64.0));
+}
+
+bool staysStraight(const Vec& centre, double radius, double nearest, double longest) {
+    const Vec beta = observer();
+    const double b = length(beta);
+    if (b < 1.0e-9) return true;
+    const double g = gammaOf(b), size = b * g, far = length(centre);
+    // The directions of the points make up a cone round the centre's: from `from` to `to`, as angles to the way the observer moves.
+    double from = 0.0, to = std::numbers::pi;
+    if (far > radius) {
+        const double middle = std::acos(std::clamp(dot(centre, beta) / (far * b), -1.0, 1.0)), half = std::asin(radius / far);
+        from = std::max(0.0, middle - half);
+        to = std::min(std::numbers::pi, middle + half);
+    }
+    const double least = g + size * std::cos(to), across = from <= std::numbers::pi / 2 && to >= std::numbers::pi / 2 ? 1.0 : std::max(std::sin(from), std::sin(to));
+    // (a hair under one: the card works with fewer digits)
+    return 20.0 * std::sqrt(size * across) / std::max(least, 0.25) * longest / std::max(nearest, 0.05) < 0.99;
 }
 
 double dopplerFactor(const Vec& p, const Vec& beta) { return dopplerFactor(p, beta, {0.0, 0.0, 0.0}); }

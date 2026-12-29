@@ -527,6 +527,15 @@ void WorldRenderer::ensureVariantPrograms() {
         uniSolid_ = queryUniforms(worldSolid_);
         solidReady_ = true;
     }
+    static const bool allBent = std::getenv("FALCON_RELATIVITY_ALL_BENT") != nullptr;  // (to compare the picture and the speed)
+    if (!straightReady_ && terrainPrimitive() == gl::PATCHES && !allBent) {
+        const std::string vertex = worldShaderSource(kWorldVertexBody);
+        straight_ = ShaderProgram("straight world", vertex.c_str(), worldShaderSource(kWorldFragmentBody).c_str());  // (the name decides: see ShaderProgram)
+        straightSolid_ = ShaderProgram("straight world_solid", vertex.c_str(), worldShaderSource(kWorldFragmentBody, false).c_str());
+        uniStraight_ = queryUniforms(straight_);
+        uniStraightSolid_ = queryUniforms(straightSolid_);
+        straightReady_ = true;
+    }
 }
 
 void WorldRenderer::selectWorldPrograms(bool endPortal) {
@@ -1465,6 +1474,18 @@ void WorldRenderer::uploadMesh(MeshResult&& result) {
     s.translucentVertices = result.translucentVertices;
     s.opaqueGroups = result.opaqueGroups;
     s.cutoutGroups = result.cutoutGroups;
+    s.longestEdge = 0.0f;
+    if (straightReady_) {  // (a quad's longest edge, for its two triangles, is one of its diagonals)
+        int longest2 = 0;
+        for (std::size_t i = 0; i + 3 < static_cast<std::size_t>(result.opaqueVertices + result.cutoutVertices); i += 4) {
+            for (const std::size_t k : {i, i + 1}) {
+                const MeshVertex &a = result.vertices[k], &b = result.vertices[k + 2];
+                const int dx = (a.x - b.x) / 8, dy = (a.y - b.y) / 8, dz = (a.z - b.z) / 8;  // (16 blocks are 16384: squared, that needs the smaller unit)
+                longest2 = std::max(longest2, dx * dx + dy * dy + dz * dz);
+            }
+        }
+        s.longestEdge = (std::sqrt(static_cast<float>(longest2)) + 2.0f) * 8.0f / static_cast<float>(kMeshScale);
+    }
     s.hasEndPortal = endPortalLayer_ >= 0 && std::any_of(result.vertices.begin(), result.vertices.end(), [this](const MeshVertex& v) {
         return v.layer == endPortalLayer_ || v.layer == endGatewayLayer_;
     });

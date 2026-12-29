@@ -685,6 +685,13 @@ void test_new_world() {
     CHECK(falcon::createWorldFolder(saves, "Hardcore Test", hard, 1, 9000, error));
     CHECK(!falcon::createWorldFolder(saves, "Hardcore Test", s, 1, 9000, error) && !error.empty());  // never reuses a folder
 
+    // Whether Minecraft's landscape was there when it was made is kept with the world: its ground must not change under what was built.
+    hard.minecraftLandscape = true;
+    CHECK(falcon::createWorldFolder(saves, "Landscape Test", hard, 1, 1, error));
+    const auto landscape = falcon::readLevelInfo(saves / "Landscape Test"), hills = falcon::readLevelInfo(saves / "Hardcore Test");
+    CHECK(landscape && landscape->minecraftLandscape && !landscape->simpleHills && hills && !hills->minecraftLandscape);
+    std::filesystem::remove_all(saves / "Landscape Test");
+
     const auto worlds = falcon::scanWorlds(saves);
     CHECK(worlds.has_value());
     if (worlds) {

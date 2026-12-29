@@ -8,7 +8,8 @@ RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Fa
 * **Chunks and edited sections that were drawn late or never**: a parked worker thread could swallow the wake-up of a job. See `include/falcon/util/priority_pool.hpp`.
 * **A picture that is missing** from the game's files or a resource pack is drawn as the magenta and black "missing texture" and said in the log. It closed the game before.
 * **A hang of the graphics card** while relativity is on: the world is no longer drawn with one indirect call for many sections then. See `src/render/world_renderer.cpp`.
-* **RelativityCraft.exe**, the game in one file with game files of its own: see `src/stand_in_game.cpp` and `tools/relativity/make_game.py`.
+* **Dark dots on snow, slabs and paths**: a side that the block next to it hides is not drawn any more, as in Minecraft. See `findFilledSides` in `src/world/mesher.cpp`.
+* **RelativityCraft.exe**, the game in one file with game files of its own: see `src/stand_in_game.cpp` and `tools/relativity/make_game.py`. It asks before it fetches Minecraft's landscape from Mojang: see `src/game/landscape.cpp`.
 * Recordings (`--record`) never open an error window, and scripted worlds can have game rules and timed edits.
 
 ## New files
@@ -17,6 +18,7 @@ RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Fa
 * `docs/RELATIVITY.md`
 * `docs/THIRD_PARTY_LICENSES.txt`
 * `docs/screenshots/relativity.png`
+* `include/falcon/game/landscape.hpp`
 * `include/falcon/game/light_trails.hpp`
 * `include/falcon/game/relativity_screen.hpp`
 * `include/falcon/stand_in_game.hpp`
@@ -24,6 +26,7 @@ RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Fa
 * `include/falcon/util/threads.hpp`
 * `play.cmd`
 * `src/game/game_session_relativity.cpp`
+* `src/game/landscape.cpp`
 * `src/game/relativity_screen.cpp`
 * `src/render/world_renderer_slow_light.cpp`
 * `src/stand_in_game.cpp`
@@ -58,6 +61,7 @@ RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Fa
 * `include/falcon/gfx/gl.hpp`
 * `include/falcon/gfx/shader.hpp`
 * `include/falcon/gfx/texture_manager.hpp`
+* `include/falcon/net/server_pack_downloader.hpp`
 * `include/falcon/platform/dirs.hpp`
 * `include/falcon/render/async_cull.hpp`
 * `include/falcon/render/camera.hpp`
@@ -67,13 +71,17 @@ RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Fa
 * `include/falcon/ui/sprite_manager.hpp`
 * `include/falcon/util/distance_sort.hpp`
 * `include/falcon/util/priority_pool.hpp`
+* `include/falcon/world/block_render.hpp`
+* `include/falcon/world/level_info.hpp`
 * `include/falcon/world/mob.hpp`
+* `include/falcon/world/new_world.hpp`
 * `include/falcon/world/player.hpp`
 * `src/assets/resource_manager.cpp`
 * `src/client.cpp`
 * `src/client_options.cpp`
 * `src/d3d11/d3d11_core.cpp`
 * `src/d3d9/d3d9_device.cpp`
+* `src/game/create_world_screen.cpp`
 * `src/game/falcon_extras_screen.cpp`
 * `src/game/game_options.cpp`
 * `src/game/game_session.cpp`
@@ -95,6 +103,7 @@ RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Fa
 * `src/net/server_pinger.cpp`
 * `src/net/skin_fetcher.cpp`
 * `src/platform/dirs.cpp`
+* `src/render/block_models.cpp`
 * `src/render/entity_draw.hpp`
 * `src/render/mob_renderer.cpp`
 * `src/render/particle_system.cpp`
@@ -106,15 +115,22 @@ RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Fa
 * `src/shaderpacks/modrinth.cpp`
 * `src/ui/sprite_manager.cpp`
 * `src/world/features.cpp`
+* `src/world/level_info.cpp`
+* `src/world/mesher.cpp`
 * `src/world/mob.cpp`
 * `src/world/mob_brain.hpp`
 * `src/world/mob_special.cpp`
+* `src/world/new_world.cpp`
 * `src/world/player.cpp`
 * `src/world/player_movement.cpp`
 * `src/worldgen/density.cpp`
 * `src/worldgen/lod_surface.cpp`
 * `tests/CMakeLists.txt`
+* `tests/test_client.cpp`
+* `tests/test_client_audio_zip_save.cpp`
+* `tests/test_client_mesh_player.cpp`
 * `tests/test_client_options_world.cpp`
 * `tests/test_client_player_world.cpp`
 * `tests/test_logic.cpp`
 * `tests/test_logic.hpp`
+* `tests/test_support.hpp`
