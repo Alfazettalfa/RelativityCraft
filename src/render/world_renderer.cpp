@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <numbers>
 #include <cstdio>
 #include <cstdlib>
 #include <optional>
@@ -325,6 +326,7 @@ float hash13(vec3 p) {
 void main() {
     vec3 seen = normalize(uForward + uRight * (vNdc.x * uTan.x) + uUp * (vNdc.y * uTan.y));
     vec3 d = REL_SKY(seen);
+    float size = max(length(dFdx(d)), length(dFdy(d)));
     if (uStars < 0.0) {  // the End: its sky picture, 16 times over each side of a cube round the eye, at the game's dim grey (SkyRenderer's end sky)
         vec3 a = abs(d);
         vec2 uv = a.x > a.y && a.x > a.z ? d.zy / a.x : (a.y > a.z ? d.xz / a.y : d.xy / a.z);
@@ -343,7 +345,7 @@ void main() {
     float sun = 0.0;  // how much of the light of a sun comes from here: the sun, and the stars
     // The stars turn with the sun round the east-west line.
     vec3 dr = vec3(d.x * uAngle.y + d.y * uAngle.x, -d.x * uAngle.x + d.y * uAngle.y, d.z), heaven = vec3(0.0), moon = vec3(0.0);
-    if (real && d.y > -0.02) heaven = REL_HEAVEN(dr, clamp(uStars * 2.0, 0.0, 1.0), seen);
+    if (real && d.y > -0.02) heaven = REL_HEAVEN(dr, size, clamp(uStars * 2.0, 0.0, 1.0), seen);
     if (uStars > 0.0 && d.y > -0.02 && !real) {
         vec3 cell = floor(dr * 160.0);
         float h = hash13(cell);
@@ -411,7 +413,8 @@ void main() {
     vec3 d = vec3(aDirection.x * uAngle.y - aDirection.y * uAngle.x, aDirection.x * uAngle.x + aDirection.y * uAngle.y, aDirection.z);
     vec4 at = uViewProj * vec4(REL_POSITION(d * 50.0), 1.0);
     float shift = relStretch(uRelMomentum, uRelGamma, d);
-    vStar = textureLod(uRelEye, vec2(((log2(shift) + aLight.y + 2.0) * 100.0 + 0.5) / 1201.0, 3.5 / 6.0), 0.0).rgb * (aLight.x * uDark / (shift * shift));
+    float octaves = log2(shift) + aLight.y;  // (past the end of the table there is as much more light as the star is hotter)
+    vStar = textureLod(uRelEye, vec2(((octaves + 2.0) * 100.0 + 0.5) / 1201.0, 3.5 / 11.0), 0.0).rgb * (exp2(max(octaves - 10.0, 0.0)) * aLight.x * uDark / (shift * shift));
     float bright = max(vStar.r, max(vStar.g, vStar.b));
     vCorner = aCorner;
     bool gone = at.w <= 0.0 || bright < 0.002 || d.y < -0.02 || dot(d, uSunDir) < -0.9975;  // (under the horizon, or behind the moon)
@@ -564,17 +567,34 @@ WorldRenderer::TerrainUniforms WorldRenderer::queryUniforms(const ShaderProgram&
 bool WorldRenderer::realSkyReady() {
     if (!realSky_ || !relativity::enabled() || !glApi_) return false;
     if (starCount_ > 0) return true;
-    if (!heavens_.valid()) heavens_ = std::async(std::launch::async, [] { return std::pair(realsky::milkyWay(640, 320), realsky::stars()); });
+    if (!heavens_.valid()) heavens_ = std::async(std::launch::async, [] { return std::pair(realsky::milkyWay(), realsky::stars()); });
     if (heavens_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
     const auto [band, stars] = heavens_.get();
-    gl::GenTextures(1, &galaxyTex_);
-    gl::BindTexture(gl::TEXTURE_2D, galaxyTex_);
-    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, static_cast<gl::GLint>(gl::LINEAR));
-    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, static_cast<gl::GLint>(gl::LINEAR));
-    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, static_cast<gl::GLint>(gl::REPEAT));
-    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, static_cast<gl::GLint>(gl::CLAMP_TO_EDGE));
-    gl::TexImage2D(gl::TEXTURE_2D, 0, static_cast<gl::GLint>(gl::RGBA16F), band.width, band.height, 0, gl::RGBA, gl::FLOAT, band.rgba.data());
+    const auto picture = [](gl::GLuint& id, int width, int height, const std::vector<std::vector<unsigned char>>& levels, gl::GLenum inside, gl::GLenum format) {
+        gl::GenTextures(1, &id);
+        gl::BindTexture(gl::TEXTURE_2D, id);
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, static_cast<gl::GLint>(gl::LINEAR_MIPMAP_LINEAR));
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, static_cast<gl::GLint>(gl::LINEAR));
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, static_cast<gl::GLint>(gl::REPEAT));
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, static_cast<gl::GLint>(gl::CLAMP_TO_EDGE));
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAX_LEVEL, static_cast<gl::GLint>(levels.size()) - 1);
+        gl::PixelStorei(gl::UNPACK_ALIGNMENT, 1);
+        for (std::size_t k = 0; k < levels.size(); ++k) {
+            gl::TexImage2D(gl::TEXTURE_2D, static_cast<gl::GLint>(k), static_cast<gl::GLint>(inside), std::max(1, width >> k), std::max(1, height >> k), 0, format, gl::UNSIGNED_BYTE, levels[k].data());
+        }
+        gl::PixelStorei(gl::UNPACK_ALIGNMENT, 4);
+    };
+    picture(galaxyTex_, band.width, band.height, band.light, gl::R8, gl::RED);
+    picture(kindsTex_, band.kindsWidth, band.kindsHeight, band.kinds, gl::RGBA8, gl::RGBA);
     gl::BindTexture(gl::TEXTURE_2D, 0);
+    // A small one of each stays here, for how bright the view is (eyeAdapted).
+    const auto keep = [](const std::vector<std::vector<unsigned char>>& levels, int width) {
+        std::size_t k = 0;
+        while (k + 1 < levels.size() && (width >> k) > kCoarse) ++k;
+        return levels.empty() ? std::vector<unsigned char>{} : levels[k];
+    };
+    coarseLight_ = keep(band.light, band.width);
+    coarseKinds_ = keep(band.kinds, band.kindsWidth);
     struct Corner {
         float x, y, z, u, v, light, octaves;
     };
@@ -610,18 +630,51 @@ float WorldRenderer::glowAtRest(double kelvin) {
     return std::max(0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2], 1.0e-20f);
 }
 
-// An eye in the dark that has something bright in view sees less of everything: by how much, for the brightest place of the sky that is in the picture. Far ahead that is the starlight and,
-// from a Doppler factor of some 350 on, the cosmic background, which is as good as nothing at rest and then a thousand times brighter than all the stars.
-float WorldRenderer::eyeAdapted(const std::array<float, 3>& forward, float halfDiagonal, float dark) {
+// An eye in the dark that has something bright in view sees less of everything: by how much, for the brightest place of the sky that is in the picture. Far ahead that is starlight, from a
+// Doppler factor of some 10 on the dust, and from some 700 to 1100 on the cosmic background, which is as good as nothing at rest and then brighter than anything else.
+float WorldRenderer::eyeAdapted(const std::array<float, 3>& right, const std::array<float, 3>& up, const std::array<float, 3>& forward, float tanX, float tanY, float dark) const {
     const relativity::Vec beta = relativity::observer();
-    const double b = relativity::length(beta);
-    if (b < 1.0e-6) return 1.0f;
-    const double along = (static_cast<double>(forward[0]) * beta[0] + static_cast<double>(forward[1]) * beta[1] + static_cast<double>(forward[2]) * beta[2]) / b;
-    const double off = std::max(0.0, std::acos(std::clamp(along, -1.0, 1.0)) - static_cast<double>(halfDiagonal)), g = relativity::gammaOf(b);
-    const double d = 1.0 / (g * ((1.0 - b) + b * 2.0 * std::pow(std::sin(0.5 * off), 2.0)));  // (of what is seen `off` the way it goes, without the cancelling near light's speed)
-    const double background = std::exp2(24.98 * static_cast<double>(dark)) * static_cast<double>(glowAtRest(realsky::kBackground * d));
-    const double starlight = 0.012 * static_cast<double>(dark) * static_cast<double>(glowAtRest(5000.0 * d)) / static_cast<double>(glowAtRest(5000.0));
-    return static_cast<float>(1.0 / std::max(1.0, 0.6 * (background + starlight)));
+    if (relativity::length(beta) < 1.0e-6 || dark <= 0.0f || coarseLight_.size() != static_cast<std::size_t>(kCoarse * kCoarse / 2) || coarseKinds_.size() != coarseLight_.size() * 4) return 1.0f;
+    const std::vector<float>& table = relativity::eyeTable();
+    const auto glow = [&](std::size_t row, double octaves) {
+        const auto column = static_cast<std::size_t>(std::clamp((octaves + 2.0) * 100.0, 0.0, static_cast<double>(relativity::kEyeColumns - 1)));
+        const float* rgb = &table[(row * static_cast<std::size_t>(relativity::kEyeColumns) + column) * 3];
+        return static_cast<double>(std::max(0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2], 0.0f)) * std::exp2((row > 9 ? -0.6 : 1.0) * std::max(octaves - 10.0, 0.0));  // (as relGlow)
+    };
+    const std::array<double, 9> axes = realsky::toGalaxy();
+    double top = 0.0;
+    // Points all over the picture, and the way one goes, where the most is seen of what is ahead.
+    constexpr int kAcross = 16, kDown = 9;
+    for (int i = 0; i <= kAcross * kDown; ++i) {
+        const float x = (static_cast<float>(i % kAcross) + 0.5f) / static_cast<float>(kAcross) * 2.0f - 1.0f, y = (static_cast<float>(i / kAcross) + 0.5f) / static_cast<float>(kDown) * 2.0f - 1.0f;
+        relativity::Vec seen{};
+        for (std::size_t k = 0; k < 3; ++k) seen[k] = i == kAcross * kDown ? beta[k] : static_cast<double>(forward[k] + right[k] * x * tanX + up[k] * y * tanY);
+        if (i == kAcross * kDown) {  // (is it in the picture?)
+            const auto by = [&](const std::array<float, 3>& axis) { return seen[0] * static_cast<double>(axis[0]) + seen[1] * static_cast<double>(axis[1]) + seen[2] * static_cast<double>(axis[2]); };
+            const double depth = by(forward);
+            if (depth <= 0.0 || std::abs(by(right)) > depth * static_cast<double>(tanX) || std::abs(by(up)) > depth * static_cast<double>(tanY)) continue;
+        }
+        // Where that light comes from, turned back with the stars.
+        const relativity::Vec w = relativity::worldDirection(seen, beta);
+        const double octaves = std::log2(relativity::dopplerFactor(w, beta));
+        const double sine = static_cast<double>(skyState_.sinAngle), cosine = static_cast<double>(skyState_.cosAngle);
+        if (w[1] < -0.02) continue;  // (under the horizon)
+        const relativity::Vec s{w[0] * cosine + w[1] * sine, -w[0] * sine + w[1] * cosine, w[2]};
+        const double gx = axes[0] * s[0] + axes[1] * s[1] + axes[2] * s[2], gy = axes[3] * s[0] + axes[4] * s[1] + axes[5] * s[2], gz = axes[6] * s[0] + axes[7] * s[1] + axes[8] * s[2];
+        const double u = std::atan2(gy, gx) / (2.0 * std::numbers::pi) + 0.5, v = std::asin(std::clamp(gz, -1.0, 1.0)) / std::numbers::pi + 0.5;
+        const std::size_t at = static_cast<std::size_t>(std::clamp(v, 0.0, 0.9999) * (kCoarse / 2)) * static_cast<std::size_t>(kCoarse) + static_cast<std::size_t>(std::clamp(u, 0.0, 0.9999) * kCoarse);
+        const unsigned char* kinds = &coarseKinds_[at * 4];
+        double light = 0.0, left = 1.0;
+        for (std::size_t k = 0; k < 4; ++k) {
+            const double part = k < 3 ? kinds[k] / 255.0 : std::max(left, 0.0);
+            left -= part;
+            light += part * glow(6 + k, octaves);
+        }
+        light *= realsky::kMostLight * std::pow(coarseLight_[at] / 255.0, 3.0);
+        light += realsky::kDustFrom * std::exp2(realsky::kDustOctaves * kinds[3] / 255.0) * glow(10, octaves) + glow(3, std::log2(realsky::kBackground / 288.0) + octaves);
+        top = std::max(top, light);
+    }
+    return static_cast<float>(1.0 / std::max(1.0, std::exp2(relativity::kNightOctaves * static_cast<double>(dark)) * top));
 }
 
 // The stars, over the sky that has just been drawn.
@@ -723,7 +776,7 @@ WorldRenderer::WorldRenderer(BlockModels& models, std::int64_t seed, TerrainStyl
     skyReal_ = sky_.uniform("uRealSky");
     skyGalaxy_ = sky_.uniform("uGalaxy");
     skyAxes_ = {sky_.uniform("uGalaxyX"), sky_.uniform("uGalaxyY"), sky_.uniform("uGalaxyZ")};
-    skyGalaxyUnit_ = sky_.uniform("uGalaxyUnit");
+    skyKinds_ = sky_.uniform("uGalaxyKinds");
     skyAdapted_ = sky_.uniform("uAdapted");
     skyAngle_ = sky_.uniform("uAngle");
     skyStars_ = sky_.uniform("uStars");

@@ -55,12 +55,18 @@ They are Falcon's own: they need none of the game's files, and nothing is sent t
 * **Fire.** The gas in a flame rises, 6.84 m/s times the root of the height as it does over any fire (McCaffrey 1979), and flickers as the picture does: where each pixel has gone in the
   next picture is found by comparing them. Look down into a fire.
 * **The sun and the moon** shine with their measured spectra: the TSIS-1 solar spectrum, and that times what lunar soil from Apollo 16 sends back of it.
-* **The real sky** (off unless chosen: "Real Stars and Milky Way" in the menu, `relativity_real_sky:true`). 7000 stars of the Yale Bright Star Catalogue where they are, each a black body
-  of the temperature its colour tells; 14,000 fainter ones; the Milky Way, summed up along each line of sight from a model of the galaxy (discs of hot and of cool stars, a bar, dust in
-  clouds); and the cosmic background at 2.7255 K. All of it stays a black body however it is shifted, and dust that dims by 1 / wavelength turns the light of one into that of a cooler one, so
-  the shift is exact. The background becomes visible at a Doppler factor of some 350, which takes 99.998 % of the speed of light, as a disc straight ahead that is never
-  larger than the full moon (use the zoom key, Z, and fly steeply upwards: this little disc holds a third of all there is to see, and in a level flight the ground is half of that). Soon it is a thousand times brighter than all the stars, and
-  the eye, which gets used to the brightest thing in view, sees nothing else. This sky is seen as from outside the air, whose own warmth would hide the background.
+* **The real sky** (on; "Real Stars and Milky Way" in the menu or `relativity_real_sky:false` gives Minecraft's stars back) is as it is measured, from the ultraviolet to the far infrared:
+  * the 41,000 stars down to magnitude 8 where the Hipparcos satellite found them, each a black body of the temperature its colour tells;
+  * the light of all the others and what dust scatters of it, at 99 wavelengths from 0.1 to 4.2 um ([Bianchi 2024](https://arxiv.org/abs/2409.15778), from the Gaia and Pioneer 10 and 11
+    satellites), told as mixtures of four spectra, which is right to 2 or 3 % for red, green and blue at any shift; its fine structure, down to 2.6 minutes of arc, from the 1.7 billion stars
+    in NASA's [Deep Star Maps 2020](https://svs.gsfc.nasa.gov/4851);
+  * the glow of the cold dust between the stars, by the map of Schlegel, Finkbeiner and Davis (1998) with the spectrum that COBE measured (Arendt et al. 1998);
+  * the cosmic background, 2.7255 K.
+
+  All of it is on one scale of brightness, for an eye that sees ten million times less light than one in the sun, and that gets used to the brightest thing in view. So with growing speed the
+  infrared light of old stars comes into view ahead, from some 99 % of the speed of light on the clouds of dust, and at 99.9999 % the cosmic background, which the dust outshines until then: a dot
+  straight ahead, much smaller than the moon (use the zoom key, Z, and fly steeply upwards: in a level flight the ground is half of what is ahead). This sky is seen as from outside the air, whose
+  own warmth would hide the background.
 * **Jumping and flying.** A jump is as high as ever, however slow light is: the legs give the energy it takes. With no
   top speed (`/relativity coast on`) the rocket pushes with a constant force that is felt aboard, which adds rapidity at a constant rate: 76 % of the speed of light after one second of yours, 99.94 % after four.
 
@@ -87,7 +93,8 @@ It works up to 99.9999999999 % (a Lorentz factor of 700,000); past that the numb
   moves its row of blocks as one stiff piece, when its push could have gone to the far end and back; a door is one thing though it is two blocks. With a light slower than 4 blocks a second
   water flows faster than it. Sound is not delayed.
 * What you hold is drawn where it is and not where its light left it. A dropped item's slow turning does not shift its colours, its flight does.
-* The stars of the Milky Way that are not in the catalogue, its dust clouds and its arms are a model with chance in it, not a map.
+* The sky's spectrum is measured a degree fine. What is finer has the spectrum around it, with as much more or less dust in the way as the colours of the finer map tell. Stars of magnitude 8 to
+  11.5 are in no map one by one: their light is spread evenly over a degree or more. The bands of soot in the dust's spectrum (3 to 13 um) are smoothed over, and dust is as warm everywhere (19.4 K).
 * On a server time dilation is off (its clock is its own), other players and its mobs are drawn as it reports them, and it may object to the movement.
 * OpenGL only: the game uses it while relativity is on. The far terrain (LODs) is off, and shader packs are not adapted.
 * Faces are not merged while it is on (a face of many blocks could not bend), so there is more to draw. The sections are drawn one call each: many of them cut up on the GPU

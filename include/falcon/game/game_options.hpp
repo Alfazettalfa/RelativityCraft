@@ -126,7 +126,7 @@ struct GameOptions {
     double relativityEyes = 0.1;          // how far the eyes lie in front of the axis the head turns on, in blocks: they swing when it turns ("relativity_eyes")
     bool relativityCoast = false;         // flying with no top speed ("relativity_coast")
     bool relativityHud = true;            // the line with the player's speed while relativity is on ("relativity_hud")
-    bool relativityRealSky = false;       // the real stars, the Milky Way and the cosmic background in place of Minecraft's stars ("relativity_real_sky")
+    bool relativityRealSky = true;        // the real stars, the Milky Way and the cosmic background in place of Minecraft's stars ("relativity_real_sky")
     GraphicsApi graphicsApi = GraphicsApi::OpenGL;  // "Graphics API"; kept as "graphicsBackend:opengl" (the old "graphicsApi" number is still read)
 
     // ---- video: quality and performance (the 17 options a graphics preset sets, then the preset) ----

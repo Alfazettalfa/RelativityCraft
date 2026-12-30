@@ -328,7 +328,9 @@ uniform vec3 uRelMomentum;
 uniform float uRelGamma;
 uniform float uRelBeaming;
 uniform sampler2D uRelEye;
-vec3 relEye(float octaves, float row) { return textureLod(uRelEye, vec2(((octaves + 2.0) * 100.0 + 0.5) / 1201.0, (row + 0.5) / 6.0), 0.0).rgb; }
+vec3 relEye(float octaves, float row) { return textureLod(uRelEye, vec2(((octaves + 2.0) * 100.0 + 0.5) / 1201.0, (row + 0.5) / 11.0), 0.0).rgb; }
+// The same for what shines by itself, past the end of the table too: there an eye sees the long waves only, of which a hot body gives d times more, and thin dust d^0.6 times less.
+vec3 relGlow(float octaves, float row) { return relEye(octaves, row) * exp2((row > 9.5 ? -0.6 : 1.0) * max(octaves - 10.0, 0.0)); }
 // The light of what looks like `shown` at rest, and glows with `glow` times the light of a black body of `kelvin`, seen `octaves` higher (log2 of the Doppler factor); `white`: that of white.
 vec3 relLight(vec3 shown, float glow, float kelvin, float octaves, out vec3 white) {
     vec3 c = pow(max(shown, vec3(0.0)), vec3(2.2)), red = relEye(octaves, 0.0), green = relEye(octaves, 1.0), blue = relEye(octaves, 2.0);
@@ -422,20 +424,26 @@ constexpr char kFragmentColors[] = R"(
 constexpr char kSkyLibrary[] = R"(
 #define REL_SKY(d) relBoosted(-uRelMomentum, uRelGamma, d)
 #define REL_SKY_COLOR(c, d) relSeen(c, 1.0, 250.0, 1.0 / relStretch(-uRelMomentum, uRelGamma, d))
-uniform sampler2D uGalaxy;     // the Milky Way: how much light of 12000, 6000, 4000 and 2600 K comes from where (real_sky.hpp)
+uniform sampler2D uGalaxy;     // the Milky Way (real_sky.hpp): how much starlight comes from where,
+uniform sampler2D uGalaxyKinds;   // which spectra it has, and how much dust there is
 uniform vec3 uGalaxyX, uGalaxyY, uGalaxyZ;  // the galaxy's own axes: to its middle, aside, to its north pole
-uniform vec4 uGalaxyUnit;      // what makes the light of each of them 1 at rest
 uniform float uAdapted;        // the eye gets used to the brightest thing in view: how much less it sees of all the rest
 float relSkyOctaves(vec3 d) { return -log2(relStretch(-uRelMomentum, uRelGamma, d)); }
-vec3 relHeaven(vec3 w, float dark, float octaves) {
-    // The cosmic background is as faint as it is: an eye that is used to the dark sees 33 million times less than one in the sun. So it is seen where it has been shifted to some 700 K.
-    vec3 light = exp2(24.98 * dark) * relEye(octaves - 6.72339, 3.0);
+float relLevel(float size, sampler2D picture, float across) { return max(log2(max(size, 1.0e-7) * float(textureSize(picture, 0).x) / across) - 0.5, 0.0); }
+// (`size` is how much of the sky a pixel covers there, in radians: its own size times the Doppler factor)
+vec3 relHeaven(vec3 w, float size, float dark, float octaves) {
+    // An eye that is used to the dark sees ten million times less than one in the sun. The cosmic background is seen where it has been shifted to some 700 K.
+    vec3 light = relGlow(octaves - 6.72339, 3.0);
     if (dark > 0.0) {
         vec3 g = vec3(dot(uGalaxyX, w), dot(uGalaxyY, w), dot(uGalaxyZ, w));
-        vec4 c = textureLod(uGalaxy, vec2(atan(g.y, g.x) / 6.283185307 + 0.5, asin(clamp(g.z, -1.0, 1.0)) / 3.141592654 + 0.5), 0.0) * uGalaxyUnit * dark;
-        light += c.r * relEye(octaves + 5.380822, 3.0) + c.g * relEye(octaves + 4.380822, 3.0) + c.b * relEye(octaves + 3.795859, 3.0) + c.a * relEye(octaves + 3.174371, 3.0);
+        vec2 at = vec2(atan(g.y, g.x) / 6.283185307 + 0.5, asin(clamp(g.z, -1.0, 1.0)) / 3.141592654 + 0.5);
+        float across = 6.283185307 * sqrt(sqrt(max(1.0 - g.z * g.z, 0.0)) + 1.0e-4);  // (towards the poles the pictures are drawn out wide)
+        float much = textureLod(uGalaxy, at, relLevel(size, uGalaxy, across)).r;
+        vec4 kinds = textureLod(uGalaxyKinds, at, relLevel(size, uGalaxyKinds, across));
+        light += 80.0 * much * much * much * (kinds.r * relGlow(octaves, 6.0) + kinds.g * relGlow(octaves, 7.0) + kinds.b * relGlow(octaves, 8.0) + max(1.0 - kinds.r - kinds.g - kinds.b, 0.0) * relGlow(octaves, 9.0));
+        light += 0.1 * exp2(16.0 * kinds.a) * relGlow(octaves, 10.0);
     }
-    return light * uAdapted;
+    return light * exp2(23.25 * dark) * uAdapted;
 }
 uniform float uRealSky;
 vec3 relSkyAll(vec3 color, float sun, vec3 moon, vec3 heaven, float octaves) {
@@ -446,7 +454,7 @@ vec3 relSkyAll(vec3 color, float sun, vec3 moon, vec3 heaven, float octaves) {
     return relFit(light * beam, white * beam);
 }
 #define REL_REAL_SKY (uRealSky > 0.5)
-#define REL_HEAVEN(w, dark, d) relHeaven(w, dark, relSkyOctaves(d))
+#define REL_HEAVEN(w, size, dark, d) relHeaven(w, size, dark, relSkyOctaves(d))
 #define REL_SKY_ALL(c, sun, moon, heaven, d) relSkyAll(c, sun, moon, heaven, relSkyOctaves(d))
 )";
 
@@ -587,16 +595,21 @@ const std::vector<float>& eyeTable() {
     const auto brightness = [](const std::array<double, 3>& v) { return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
     const std::array<double, 3> sunHere = eye().shifted(1.0, realsky::sunlight), moonHere = eye().shifted(1.0, realsky::moonlight);
     const double face = brightness(eye().glow(5772.0)) / brightness(sunHere);
+    // The Milky Way is counted as the black bodies are: next to a white wall in the sun.
+    const double wall = brightness(sunHere) / std::numbers::pi;
+    constexpr std::size_t galaxy = kEyeRows - realsky::kSpectra;
     for (int x = 0; x < kEyeColumns; ++x) {
         const double d = std::exp2(x / 100.0 - 2.0);
         // (past two octaves up there is nothing left of the visible, and without the guess nothing at all)
         const Matrix m = d < 4.0 || gInvisible > 0.0 ? eye().seen(d) : Matrix{};
         const std::array<double, 3> hot = eye().glow(288.0 * d);
         const std::array<double, 3> sun = eye().shifted(d, realsky::sunlight), moon = eye().shifted(d, realsky::moonlight);
+        std::array<std::array<double, 3>, realsky::kSpectra> far{};
+        for (std::size_t k = 0; k < far.size(); ++k) far[k] = eye().shifted(d, [k](double w) { return realsky::galaxyLight(k, w); });
         for (std::size_t i = 0; i < 3; ++i) {
             for (std::size_t row = 0; row < kEyeRows; ++row) {
                 table[(row * static_cast<std::size_t>(kEyeColumns) + static_cast<std::size_t>(x)) * 3 + i] =
-                    static_cast<float>(row < 3 ? m[i][row] : row == 3 ? hot[i] : row == 4 ? sun[i] * face : moon[i] / moonHere[i]);
+                    static_cast<float>(row < 3 ? m[i][row] : row == 3 ? hot[i] : row == 4 ? sun[i] * face : row == 5 ? moon[i] / moonHere[i] : far[row - galaxy][i] / wall);
             }
         }
     }

@@ -72,8 +72,10 @@ inline constexpr double kMaxBeta = 1.0 - 1.0e-12;
 // of a black body of `kelvin`. The one rule for all colours: see the .cpp.
 [[nodiscard]] std::array<double, 3> seenColor(const std::array<double, 3>& linear, double glow, double kelvin, double d, double beamingStrength);
 // The same as a table for the shaders: kEyeRows rows (what red, green and blue turn into; a black body; the face of the sun, and that of the moon next to what it is at rest, both by
-// their measured spectra: real_sky.hpp) of kEyeColumns, rgb, for d (or kelvin / 288) from 1/4 to 1024 in hundredths of an octave.
-inline constexpr int kEyeColumns = 1201, kEyeRows = 6;
+// their measured spectra: real_sky.hpp; the four spectra of the Milky Way and that of its dust) of kEyeColumns, rgb, for d (or kelvin / 288) from 1/4 to 1024 in hundredths of an octave.
+inline constexpr int kEyeColumns = 1201, kEyeRows = 11;
+// How much less light the eye needs when it is used to the dark of the night than in the sun: ten million times, in octaves.
+inline constexpr double kNightOctaves = 23.25;
 [[nodiscard]] const std::vector<float>& eyeTable();
 // How much of the infrared and the ultraviolet things send back, next to what they do at the edge of the visible: 0, they are black there (nobody knows it
 // from the game's pictures), to 1.

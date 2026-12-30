@@ -141,15 +141,17 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
         sky_.use();
         const std::array<double, 9> m = realsky::toGalaxy();
         for (std::size_t i = 0; i < 3; ++i) gl::Uniform3f(skyAxes_[i], static_cast<float>(m[i * 3]), static_cast<float>(m[i * 3 + 1]), static_cast<float>(m[i * 3 + 2]));
-        gl::Uniform4f(skyGalaxyUnit_, 0.16f / glowAtRest(realsky::kNodes[0]), 0.16f / glowAtRest(realsky::kNodes[1]), 0.16f / glowAtRest(realsky::kNodes[2]), 0.16f / glowAtRest(realsky::kNodes[3]));
-        adapted = eyeAdapted({-view.m[2], -view.m[6], -view.m[10]}, std::atan(std::hypot(tanHalf, tanHalf * aspect)), std::clamp(skyState_.stars * 2.0f, 0.0f, 1.0f));
+        adapted = eyeAdapted({view.m[0], view.m[4], view.m[8]}, {view.m[1], view.m[5], view.m[9]}, {-view.m[2], -view.m[6], -view.m[10]}, tanHalf * aspect, tanHalf, std::clamp(skyState_.stars * 2.0f, 0.0f, 1.0f));
         gl::Uniform1f(skyAdapted_, adapted);
         gl::ActiveTexture(gl::TEXTURE0 + 3);
         gl::BindTexture(gl::TEXTURE_2D, galaxyTex_);
+        gl::ActiveTexture(gl::TEXTURE0 + 4);
+        gl::BindTexture(gl::TEXTURE_2D, kindsTex_);
         gl::ActiveTexture(gl::TEXTURE0);
         celestial_.bind(0);
     }
     if (skyGalaxy_ >= 0) gl::Uniform1i(skyGalaxy_, 3);
+    if (skyKinds_ >= 0) gl::Uniform1i(skyKinds_, 4);
     if (skyReal_ >= 0) gl::Uniform1f(skyReal_, heavens ? 1.0f : 0.0f);
     gl::BindVertexArray(emptyVao_);
     gl::DrawArrays(gl::TRIANGLES, 0, 3);

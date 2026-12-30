@@ -565,7 +565,7 @@ void testSky() {
     LCHECK(sky::moonlight(700.0) / sky::sunlight(700.0) > 1.3 * sky::moonlight(420.0) / sky::sunlight(420.0));
     // Sirius is the brightest star, 10000 K, 6 h 45 min and -16.7 degrees; the middle of the galaxy is highest at midsummer's midnight, opposite the sun.
     const auto stars = sky::stars();
-    LCHECK(stars.size() > 20000 && stars[0].light > 3.5f && stars[0].kelvin > 9000.0f && stars[0].kelvin < 11000.0f);
+    LCHECK(stars.size() > 41000 && stars[0].light > 3.5f && stars[0].kelvin > 9000.0f && stars[0].kelvin < 11000.0f);
     const auto sirius = sky::direction(6.7525 / 12.0 * pi, -16.716 / 180.0 * pi);
     LCHECK(std::abs(static_cast<double>(stars[0].x) - sirius[0]) < 1.0e-3 && std::abs(static_cast<double>(stars[0].y) - sirius[1]) < 1.0e-3 && std::abs(static_cast<double>(stars[0].z) - sirius[2]) < 1.0e-3);
     const auto m = sky::toGalaxy();
@@ -573,23 +573,47 @@ void testSky() {
     LCHECK(middle[1] < -0.8 && middle[2] > 0.4 && std::abs(dot(middle, pole)) < 1.0e-3 && std::abs(dot(aside, pole)) < 1.0e-9 && std::abs(dot(aside, aside) - 1.0) < 1.0e-3);
     const auto deneb = sky::direction(20.6905 / 12.0 * pi, 45.2803 / 180.0 * pi);  // (galactic longitude 84.3, latitude 2.0)
     LCHECK(std::abs(std::atan2(dot(aside, deneb), dot(middle, deneb)) - 84.28 / 180.0 * pi) < 0.01 && std::abs(std::asin(dot(pole, deneb)) - 2.0 / 180.0 * pi) < 0.01);
-    // Every star is over a band that is brightest near the middle, and dark at the poles.
-    const auto band = sky::milkyWay(96, 48);
-    const auto light = [&](int x, int y) {
-        float sum = 0.0f;
-        for (int i = 0; i < 4; ++i) sum += band.rgba[static_cast<std::size_t>((y * 96 + x) * 4 + i)];
-        return sum;
+    // The band as it is measured: bright south of the middle of the galaxy, dark at the poles, with the Large Magellanic Cloud where it is. In W / m^3 / sr.
+    const auto band = sky::milkyWay(1024);
+    LCHECK(band.width == 1024 && band.height == 512 && band.light.size() == 10 && band.light[9].size() == 2 && band.kinds.size() == 10 && band.kinds[0].size() == static_cast<std::size_t>(band.kindsWidth * band.kindsHeight * 4));
+    const auto place = [](double longitude, double latitude, int width, int height) {
+        return static_cast<std::size_t>((latitude / 180.0 + 0.5) * height) * static_cast<std::size_t>(width) + static_cast<std::size_t>((longitude / 360.0 + 0.5) * width);
     };
-    LCHECK(light(48, 21) > 5.0f * light(48, 2) && light(48, 21) > 3.0f * light(2, 24) && light(10, 24) > 1.5f * light(10, 46));
+    const auto light = [&](double l, double b) { return sky::kMostLight * std::pow(band.light[2][place(l, b, 256, 128)] / 255.0, 3.0); };
+    const auto kinds = [&](double l, double b) { return &band.kinds[2][place(l, b, band.kindsWidth / 4, band.kindsHeight / 4) * 4]; };
+    LCHECK(light(1.0, -4.0) > 6.0 && light(1.0, -4.0) < 20.0 && light(1.0, -4.0) > 3.0 * light(179.0, 0.0) && light(10.0, 85.0) < 0.5 && light(10.0, 85.0) > 0.1);
+    LCHECK(light(-79.5, -32.9) > 2.0 * light(79.5, -32.9) && light(-79.5, -32.9) > 2.0 * light(-79.5, 32.9));
+    // The whole sky: 1.33 W / m^3 / sr are measured, the stars that are drawn one by one not counted. Each smaller picture has the same light in it.
+    const auto whole = [&](std::size_t level) {
+        const std::size_t width = 1024u >> level, height = 512u >> level;
+        double sum = 0.0, all = 0.0;
+        for (std::size_t i = 0; i < width * height; ++i) {
+            const double turn = std::cos(((static_cast<double>(i / width) + 0.5) / static_cast<double>(height) - 0.5) * pi);
+            sum += turn * sky::kMostLight * std::pow(band.light[level][i] / 255.0, 3.0);
+            all += turn;
+        }
+        return sum / all;
+    };
+    LCHECK(near(whole(0), 1.33, 0.05) && near(whole(3) / whole(0), 1.0, 0.03) && near(whole(5) / whole(0), 1.0, 0.06));
+    // Its spectrum there, from the four it is made of: red towards the middle of the galaxy, where the old stars are and the dust, blue in the Large Magellanic Cloud.
+    const auto spectrum = [&](double l, double b, double nm) {
+        const unsigned char* k = kinds(l, b);
+        return (k[0] * sky::galaxyLight(0, nm) + k[1] * sky::galaxyLight(1, nm) + k[2] * sky::galaxyLight(2, nm) + (255 - k[0] - k[1] - k[2]) * sky::galaxyLight(3, nm)) / 255.0;
+    };
+    LCHECK(spectrum(1.0, -4.0, 2200.0) > 2.0 * spectrum(-79.5, -32.9, 2200.0) && spectrum(1.0, -4.0, 150.0) < 0.5 * spectrum(-79.5, -32.9, 150.0) && near(spectrum(1.0, -4.0, 550.0) / 1.0e-9, 1.0, 0.1));
+    // The dust: a thousand times more in the plane than at the poles, and brightest at 100 to 200 um for each octave.
+    const auto dust = [&](double l, double b) { return sky::kDustFrom * std::exp2(sky::kDustOctaves * kinds(l, b)[3] / 255.0); };
+    const auto octave = [](double um) { return um * sky::galaxyLight(4, um * 1000.0); };
+    LCHECK(dust(1.0, 0.0) > 300.0 * dust(10.0, 80.0) && octave(140.0) > octave(60.0) && octave(140.0) > 2.0 * octave(300.0) && near(octave(100.0) / 3.0e-11, 1.0, 0.05));
     // The rows of the shaders' table: the sun at rest is as bright as a black body of 5772 K, the moon is itself.
     const std::vector<float>& table = rel::eyeTable();
     const auto eyeAt = [&](std::size_t row, std::size_t column, std::size_t i) { return static_cast<double>(table[(row * rel::kEyeColumns + column) * 3 + i]); };
     const std::size_t sun = static_cast<std::size_t>(std::lround((std::log2(5772.0 / 288.0) + 2.0) * 100.0));
     LCHECK(near(eyeAt(4, 200, 1), eyeAt(3, sun, 1), 0.06) && near(eyeAt(4, 200, 0), eyeAt(3, sun, 0), 0.1));
     for (std::size_t i = 0; i < 3; ++i) LCHECK(near(eyeAt(5, 200, i), 1.0, 1.0e-6));
-    // Far ahead the sun goes the way of a black body: bright and blue. The cosmic background, 2.7 K, is as bright as the Milky Way to an eye in the dark at some 270 times that.
+    // Far ahead the sun goes the way of a black body: bright and blue. The cosmic background, 2.7 K, is as bright as the Milky Way to an eye in the dark at some 280 times that.
     LCHECK(eyeAt(4, 500, 2) > eyeAt(4, 500, 0));
-    const auto cold = [&](double d) { return std::exp2(24.98) * eyeAt(3, static_cast<std::size_t>(std::max(0.0, (std::log2(2.7255 * d / 288.0) + 2.0) * 100.0)), 0); };
+    const auto cold = [&](double d) { return std::exp2(rel::kNightOctaves) * eyeAt(3, static_cast<std::size_t>(std::max(0.0, (std::log2(2.7255 * d / 288.0) + 2.0) * 100.0)), 0); };
     LCHECK(cold(150.0) < 0.001 && cold(350.0) > 0.05);
 }
 

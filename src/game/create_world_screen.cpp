@@ -137,6 +137,7 @@ Rect createWorldTabGrid(const CreateWorldLayout& layout, int gridWidth, int grid
 CreateWorldScreen::CreateWorldScreen(ScreenNavigator& navigator, ScreenServices& services, Created onCreated)
     : Screen(navigator), services_(services), onCreated_(std::move(onCreated)) {
     settings_.name = services.language.get("selectWorld.newWorld");
+    settings_.mode = NewWorldMode::Creative;  // (one flies in it, which is how to come near the speed of light)
 }
 
 std::string CreateWorldScreen::optionLabel(const std::string& nameKey, const std::string& value) const {

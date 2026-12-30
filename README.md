@@ -22,7 +22,7 @@ Press space twice to fly, and T to type a command. `/relativity coast on` takes 
 * In the chat: `/lightspeed 20`, then `/relativity boost 90%`, or `/relativity coast on` and hold W. `/relativity` lists the rest. In the menu: Options > Falcon Extras > Relativity...
 * Lorentz contraction and aberration, Doppler shift and beaming for every pixel by its own motion, time dilation for you and for every mob, light delay for everything that moves and every
   block that changes, and mobs that chase you to where they *see* you. Nothing you do, no arrow, no explosion and no redstone signal is faster than light.
-* A night sky as it is, if you like: Options > Falcon Extras > Relativity... > Real Stars and Milky Way. Hold Z to zoom, and turn the wheel.
+* The night sky as it is measured: 41,000 real stars, the Milky Way and the dust in it with their spectra from the ultraviolet to the far infrared, and the cosmic background (Options > Falcon Extras > Relativity... > Real Stars and Milky Way turns it off). Hold Z to zoom, and turn the wheel.
 * What is exact, what is approximate and how it is all measured: [docs/RELATIVITY.md](docs/RELATIVITY.md).
 
 ### Where its look comes from

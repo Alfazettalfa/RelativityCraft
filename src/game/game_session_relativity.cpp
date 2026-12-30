@@ -308,9 +308,9 @@ std::string relativity::speedText(double beta) {
 
 std::string GameSession::relativityLine() const {
     if (!relativity::enabled()) return {};
-    const double beta = relativity::length(observerVelocity()) / relativity::speedOfLight();
-    char text[160];
-    int n = std::snprintf(text, sizeof text, "%s of light (%g blocks/s)", relativity::speedText(beta).c_str(), relativity::speedOfLight());
+    const double beta = relativity::length(observerVelocity()) / relativity::speedOfLight(), g = relativity::gammaOf(beta);
+    char text[200];
+    int n = std::snprintf(text, sizeof text, "%s of light (%g blocks/s)   Lorentz factor %.*f", relativity::speedText(beta).c_str(), relativity::speedOfLight(), g < 10.0 ? 3 : (g < 1000.0 ? 1 : 0), g);
     if (!remote_) n += std::snprintf(text + n, sizeof text - static_cast<std::size_t>(n), "   world's time x%.2f", relativisticRate());
     if (shownPace_ < 0.9) std::snprintf(text + n, sizeof text - static_cast<std::size_t>(n), shownPace_ < 0.1 ? "   slow motion 1:%.0f" : "   slow motion 1:%.1f", 1.0 / std::max(shownPace_, 1.0e-4));
     return text;
@@ -357,6 +357,7 @@ bool GameSession::relativityCommand(const std::string& line) {
             const auto look = relativity::worldDirection(Look{player_.yaw, player_.pitch}.forward(), relativity::observer());
             const double w = relativity::momentumFor(n) * relativity::speedOfLight() / kTicksPerSecond;
             player_.flying = true;
+            player_.onGround = false;  // (flying ends on the ground: who stands on it would stay there)
             player_.vx = look[0] * w;
             player_.vy = look[1] * w;
             player_.vz = look[2] * w;

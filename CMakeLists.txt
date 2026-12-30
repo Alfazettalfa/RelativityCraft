@@ -869,6 +869,18 @@ add_custom_command(
 )
 target_sources(falcon_core PRIVATE "${FALCON_MARK_CPP}")
 
+# The Milky Way, in the same way (see include/falcon/util/real_sky.hpp).
+set(FALCON_MILKY_WAY_CPP "${CMAKE_CURRENT_BINARY_DIR}/milky_way_data.cpp")
+add_custom_command(
+    OUTPUT "${FALCON_MILKY_WAY_CPP}"
+    COMMAND falcon_make_blob "${CMAKE_CURRENT_SOURCE_DIR}/resources/milky_way.bin" "${FALCON_MILKY_WAY_CPP}"
+            "falcon/util/real_sky.hpp" "falcon::realsky::kMilkyWay" "falcon::realsky::kMilkyWaySize"
+    DEPENDS falcon_make_blob "${CMAKE_CURRENT_SOURCE_DIR}/resources/milky_way.bin"
+    COMMENT "Packing the Milky Way into the client"
+    VERBATIM
+)
+target_sources(falcon_base PRIVATE "${FALCON_MILKY_WAY_CPP}")
+
 # The exe's own icon (Explorer, the pinned taskbar shortcut) and the window's title-bar / taskbar icon are
 # the Falcon logo: resources/falcon_icon.png is scaled to the standard icon sizes at build time and packed
 # into an .ico that is linked into the exe as a resource, together with the file's version information

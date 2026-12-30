@@ -9,7 +9,7 @@ RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Fa
 * **A picture that is missing** from the game's files or a resource pack is drawn as the magenta and black "missing texture" and said in the log. It closed the game before.
 * **A hang of the graphics card** while relativity is on: the world is no longer drawn with one indirect call for many sections then. See `src/render/world_renderer.cpp`.
 * **Dark dots on snow, slabs and paths**: a side that the block next to it hides is not drawn any more, as in Minecraft. See `findFilledSides` in `src/world/mesher.cpp`.
-* **Arrows that are stuck in a block** are drawn, the way they flew, where they met it. The zoom key is Z unless it was chosen otherwise.
+* **Arrows that are stuck in a block** are drawn, the way they flew, where they met it. The zoom key is Z unless it was chosen otherwise, and a new world is in Creative unless one chooses otherwise.
 * **RelativityCraft.exe**, the game in one file with game files of its own: see `src/stand_in_game.cpp` and `tools/relativity/make_game.py`. It asks before it fetches Minecraft's landscape from Mojang: see `src/game/landscape.cpp`.
 * Recordings (`--record`) never open an error window, and scripted worlds can have game rules and timed edits.
 
@@ -28,6 +28,7 @@ RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Fa
 * `include/falcon/util/relativity.hpp`
 * `include/falcon/util/threads.hpp`
 * `play.cmd`
+* `resources/milky_way.bin`
 * `src/game/game_session_causality.cpp`
 * `src/game/game_session_relativity.cpp`
 * `src/game/landscape.cpp`
@@ -45,6 +46,7 @@ RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Fa
 * `tools/relativity/game_looks.py`
 * `tools/relativity/get_sources.py`
 * `tools/relativity/make_game.py`
+* `tools/relativity/make_milky_way.py`
 * `tools/relativity/make_placeholder_game.py`
 * `tools/relativity/make_sky.py`
 * `tools/relativity/measure.py`
@@ -92,6 +94,7 @@ RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Fa
 * `include/falcon/world/player.hpp`
 * `include/falcon/world/raycast.hpp`
 * `include/falcon/world/redstone.hpp`
+* `src/assets/image.cpp`
 * `src/assets/resource_manager.cpp`
 * `src/client.cpp`
 * `src/client_options.cpp`

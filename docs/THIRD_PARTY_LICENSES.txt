@@ -452,4 +452,19 @@ Measurements in src/util/sky_data.cpp (made by tools/relativity/make_sky.py)
 
 The sunlight: TSIS-1 Hybrid Solar Reference Spectrum, Coddington et al. 2021 (doi:10.1029/2020GL091709), from the LASP Interactive Solar Irradiance Datacenter; NASA and NOAA.
 The moon's reflectance: Apollo 16 soil 62231, RELAB at Brown University, from the NASA Planetary Data System, Geosciences Node.
-The stars: Bright Star Catalogue, 5th revised edition, Hoffleit and Warren 1991, Yale University Observatory / Astronomical Data Center.
+
+----------------------------------------------------------------------------------------------------
+The Milky Way in resources/milky_way.bin (made by tools/relativity/make_milky_way.py, and packed into the program)
+
+NOT under the licence of the program, and not for commercial use.
+Made from "Deep Star Maps 2020" (https://svs.gsfc.nasa.gov/4851), NASA/Goddard Space Flight Center Scientific Visualization Studio, visualization by Ernie Wright.
+Gaia Data Release 2: ESA/Gaia/DPAC. This work has made use of data from the European Space Agency (ESA) mission Gaia (https://www.cosmos.esa.int/gaia), processed by the Gaia Data Processing
+and Analysis Consortium (DPAC, https://www.cosmos.esa.int/web/gaia/dpac/consortium). Funding for the DPAC has been provided by national institutions, in particular the institutions
+participating in the Gaia Multilateral Agreement.
+Gaia data are distributed under the Creative Commons licence Attribution-NonCommercial 3.0 IGO: https://creativecommons.org/licenses/by-nc/3.0/igo/
+The spectrum and the brightness: Bianchi 2024, "Revisiting the Local Interstellar Radiation Field using Gaia DR3", Astronomy & Astrophysics 691, A330 (doi:10.1051/0004-6361/202451086;
+data doi:10.26093/cds/vizier.36910330), from the VizieR catalogue access tool, CDS, Strasbourg, France (doi:10.26093/cds/vizier).
+The dust: Schlegel, Finkbeiner and Davis 1998, ApJ 500, 525, from the Legacy Archive for Microwave Background Data Analysis (LAMBDA), NASA/GSFC; its spectrum: Arendt et al. 1998, ApJ 508, 74.
+The stars that are drawn one by one: The Hipparcos and Tycho Catalogues, ESA 1997, ESA SP-1200, from VizieR (I/239).
+What was changed: all of it was brought together on one grid and scale, single bright stars were taken off, the spectra were told as mixtures of four, and the result was compressed.
+Neither NASA nor ESA endorses this program.

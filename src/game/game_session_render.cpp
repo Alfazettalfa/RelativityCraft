@@ -843,9 +843,16 @@ void GameSession::renderHud(GuiGraphics& g, int guiWidth, int guiHeight, bool ch
     if (showDebug_) {
         drawDebugScreen(g, guiWidth);
     } else if (!hudHidden_ && services_.options.relativityHud && relativity::enabled()) {
-        const std::string line = relativityLine();
-        g.fill(1, 1, 3 + g.textWidth(line) + 1, 11, 0x70202020u);
-        g.text(line, 2.0f, 2.0f, 0xFFE0E0E0u);
+        // (what does not fit beside the rest goes on in the next line)
+        std::string line = relativityLine(), rest;
+        for (int y = 1; !line.empty(); y += 10, line = std::exchange(rest, {})) {
+            for (std::size_t gap = line.rfind("   "); g.textWidth(line) + 5 > guiWidth && gap != std::string::npos && gap > 0; gap = line.rfind("   ")) {
+                rest = line.substr(gap + 3) + (rest.empty() ? "" : "   " + rest);
+                line.resize(gap);
+            }
+            g.fill(1, y, 3 + g.textWidth(line) + 1, y + 10, 0x70202020u);
+            g.text(line, 2.0f, static_cast<float>(y) + 1.0f, 0xFFE0E0E0u);
+        }
     }
 
     // The chat: faded on the HUD, full and scrollable when its screen is open (F1 hides it unless it is open).
