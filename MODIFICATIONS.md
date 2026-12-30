@@ -18,7 +18,14 @@ RelativityCraft is a modified version of [Falcon](https://github.com/itarqos5/Fa
 * `.gitattributes`
 * `docs/RELATIVITY.md`
 * `docs/THIRD_PARTY_LICENSES.txt`
-* `docs/screenshots/relativity.png`
+* `docs/screenshots/relativity/contraction.jpg`
+* `docs/screenshots/relativity/doppler.jpg`
+* `docs/screenshots/relativity/every-pixel.jpg`
+* `docs/screenshots/relativity/flight.jpg`
+* `docs/screenshots/relativity/light-delay.jpg`
+* `docs/screenshots/relativity/night-sky.jpg`
+* `docs/screenshots/relativity/take-off.webp`
+* `docs/screenshots/relativity/time-dilation.jpg`
 * `include/falcon/game/landscape.hpp`
 * `include/falcon/game/light_trails.hpp`
 * `include/falcon/game/relativity_screen.hpp`
